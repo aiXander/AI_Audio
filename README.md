@@ -78,10 +78,12 @@ The studio can send its render queue to an NVIDIA box. The box runs **the same M
 - `make start` deploys the Mac's current code to the box in the background, and the worker restarts only when that code changed. Each sidecar records where its render ran (`gen.backend`).
 - The worker (`sa3lab/beast/worker.py`, FastAPI on port 7870, a systemd user service) has no auth of its own. It binds only to a [Tailscale](https://tailscale.com) address, so keep it on a private network.
 
-It is wired for one specific machine. To point it at your own Linux + NVIDIA box:
-1. Set `SA3_BEAST_URL` (worker URL) and `BEAST_SSH` (ssh alias).
-2. Adjust the box paths at the top of `scripts/beast.sh`.
-3. On the box, run `scripts/beast.sh install`.
+To use your own Linux + NVIDIA box:
+1. `cp .env.example .env` and fill in `SA3_BEAST_URL` (the worker's URL), `BEAST_SSH` (ssh alias) and the box paths. `.env` is gitignored, so your addresses stay private.
+2. On the box, run `scripts/beast.sh install`.
+3. `make start` deploys the code (and your `.env`) to the box.
+
+Without a `.env`, everything renders on the Mac.
 
 Design and troubleshooting: [docs/reference/sa3-beast-render.md](docs/reference/sa3-beast-render.md). `make beast` / `make beast-logs` show the worker's health and log.
 

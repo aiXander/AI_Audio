@@ -1,6 +1,6 @@
 """Drive the box's render worker directly: one job in, the float32 WAV out (no studio involved).
 
-    python3 sa3lab/beast/smoke.py [--url http://100.117.34.17:7870] [--prompt …] [--seconds 6] [--seed 4825]
+    python3 sa3lab/beast/smoke.py [--url $SA3_BEAST_URL] [--prompt …] [--seconds 6] [--seed 4825]
         [--steps 8] [--cfg 1] [--neg …] [--a2a in.wav --noise 0.8] [--inpaint ref.wav --range 2 4]
         [--lora file.safetensors:0.8[:lo-hi]] [--strength '[[2,0],[2,1],[4,1],[4,0]]'] [--cancel-after 3]
         [--code-hash auto|none] [--out outputs/beast-smoke/smoke.wav]
@@ -14,6 +14,7 @@ import argparse
 import hashlib
 import http.client
 import json
+import os
 import sys
 import time
 import urllib.parse
@@ -22,11 +23,13 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 AI_AUDIO = HERE.parents[1]
+sys.path.insert(0, str(HERE.parent))
+import envfile  # noqa: E402,F401  (SA3_BEAST_URL from AI_Audio/.env)
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--url", default="http://100.117.34.17:7870")
+    ap.add_argument("--url", default=os.environ.get("SA3_BEAST_URL"))
     ap.add_argument("--prompt", default="TrackType: Music, Genre: Dub Techno, BPM: 120, Moods: Hypnotic")
     ap.add_argument("--neg", default="")
     ap.add_argument("--seconds", type=float, default=6.0)
@@ -43,6 +46,8 @@ def main() -> int:
     ap.add_argument("--code-hash", default="none", help="'auto' = this tree's hash (the worker 409s on a mismatch)")
     ap.add_argument("--out", default=str(AI_AUDIO / "outputs" / "beast-smoke" / "smoke.wav"))
     a = ap.parse_args()
+    if not a.url:
+        ap.error("no worker URL: pass --url or set SA3_BEAST_URL in .env")
     u = urllib.parse.urlsplit(a.url)
 
     def req(method, path, body=None, headers=None, timeout=60):

@@ -1,7 +1,7 @@
 """The render-path code hash: one sha256 over the *.py files the box's deploy copy holds.
 
 The Mac's studio and the box's worker each compute it over their own tree (`AI_Audio/` of the
-repo, `~/SSD2TB/sa3-worker/AI_Audio/` of the deploy copy); the studio sends a job to the box only
+repo, `~/$BEAST_WORK/AI_Audio/` of the deploy copy); the studio sends a job to the box only
 when the two match (remote.target). The file set is exactly what `scripts/beast.sh deploy` rsyncs:
 every *.py under `sa3lab/` and `stable-audio-3/optimized/mlx/`, minus the folders it excludes. Keep
 EXCLUDE and beast.sh's rsync excludes in step, or the hashes never match.

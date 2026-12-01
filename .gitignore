@@ -39,3 +39,6 @@ __pycache__/
 .claude/settings.local.json
 .env
 .env.*
+
+# the template stays tracked
+!.env.example

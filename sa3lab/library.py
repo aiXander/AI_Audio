@@ -582,7 +582,7 @@ def _speed_rows() -> list[dict]:
 
 # per-unit costs when a host has no history yet: (sample ms per step·frame·pass, decode ms per frame, t5 ms)
 DEFAULT_SPEED = {"mac": (1.8, 10.3, 250.0),          # M2 MacBook Pro, medium + same-l, measured 2026-11-05
-                 "rednax-beast": (0.2, 1.0, 60.0)}   # RTX 3090 (remote.py); replaced by real rows after a few renders
+                 "remote": (0.2, 1.0, 60.0)}         # any GPU box (RTX 3090, remote.py); real rows replace it after a few renders
 
 
 def estimate_ms(dit: str, seconds: float, steps: int, cfg: float, host: str = "mac") -> dict:
@@ -601,7 +601,7 @@ def estimate_ms(dit: str, seconds: float, steps: int, cfg: float, host: str = "m
         dec_k = statistics.median(r["dec_k"] for r in pick)
         t5 = statistics.median(r["t5"] for r in pick)
     else:
-        smp_k, dec_k, t5 = DEFAULT_SPEED.get(host, DEFAULT_SPEED["mac"])
+        smp_k, dec_k, t5 = DEFAULT_SPEED["mac" if host == "mac" else "remote"]
     smp = smp_k * steps * T * (2 if cfg != 1.0 else 1)
     dec = dec_k * T
     return {"t5": t5, "sample": smp, "decode": dec, "total": t5 + smp + dec, "n": len(pick)}

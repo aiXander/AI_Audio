@@ -1,18 +1,21 @@
 #!/usr/bin/env bash
-# The box's permanent copy of outputs/ (the RTX 3090 box's 12 TB drive, ~/12TBHDD/AI_Audio/outputs/).
+# The box's permanent copy of outputs/ (the GPU box's archive drive, ~/$BEAST_ARCHIVE_MOUNT/AI_Audio/outputs/).
 #   scripts/archive.sh push [--quiet]   mirror outputs/ to the box: rsync -a, NEVER deletes or moves
 #                                       anything there (make archive; the studio runs it every 5 min)
 #   scripts/archive.sh check            list every Mac file whose bytes are NOT on the box yet
 #                                       (empty list = safe to delete locally; make archive-check)
 # Sidecars change after a render (labels, stars, played): push just copies the newer file.
 # Excluded: regenerable caches only (.embeddings/, _dadagrid/) and half-written temp files.
-# BEAST_SSH=rednax-beast (ssh alias), or "local" when running on the box itself.
+# Config from AI_Audio/.env (keys in .env.example): BEAST_SSH (ssh alias, or "local" on the box itself),
+# BEAST_ARCHIVE_MOUNT (the drive, relative to the box's home). Either unset = no archive.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
+. "$HERE/env.sh"
 SRC="${SA3_OUTPUTS:-$ROOT/outputs}/"
-BEAST_SSH="${BEAST_SSH:-rednax-beast}"
-MOUNT="12TBHDD"                               # relative to the box's home; mounted `nofail`
+BEAST_SSH="${BEAST_SSH:-}"
+MOUNT="${BEAST_ARCHIVE_MOUNT:-}"              # relative to the box's home; mounted `nofail`
+[ -n "$BEAST_SSH" ] && [ -n "$MOUNT" ] || { echo "archive: no GPU box archive set (BEAST_SSH, BEAST_ARCHIVE_MOUNT in .env)" >&2; exit 2; }
 DEST="${SA3_ARCHIVE_DEST:-$MOUNT/AI_Audio/outputs/}"   # override only for tests
 SSH_OPTS=(-o ConnectTimeout=5 -o BatchMode=yes)
 EXCL=(--exclude .embeddings/ --exclude _dadagrid/ --exclude '*.part' --exclude '*.tmp' --exclude '.DS_Store')

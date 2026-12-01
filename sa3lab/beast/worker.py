@@ -8,7 +8,7 @@ docs/TODO/sa3-beast-render.md (until it moves to docs/reference/).
 
 Run (systemd --user unit `sa3-worker.service`, installed by `scripts/beast.sh install`):
 
-    ~/SSD2TB/sa3-worker/.venv/bin/python ~/SSD2TB/sa3-worker/AI_Audio/sa3lab/beast/worker.py
+    ~/$BEAST_WORK/.venv/bin/python ~/$BEAST_WORK/AI_Audio/sa3lab/beast/worker.py
 
 | Route | Does |
 |---|---|
@@ -61,23 +61,29 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 AI_AUDIO = HERE.parents[1]                       # the deploy copy's AI_Audio/ (or a repo clone)
 MLX = AI_AUDIO / "stable-audio-3" / "optimized" / "mlx"
-os.environ.setdefault("HF_HUB_CACHE", str(AI_AUDIO / "models" / "hf-cache"))
 sys.path[:0] = [str(MLX), str(MLX / "scripts"), str(AI_AUDIO / "sa3lab")]
+import envfile  # noqa: E402,F401  (the deploy copy's .env, which `beast.sh deploy` copies from the Mac)
 
 HOME = Path.home()
-WORKDIR = Path(os.environ.get("SA3_WORKDIR", AI_AUDIO.parent))   # ~/SSD2TB/sa3-worker
-BIND = os.environ.get("SA3_WORKER_HOST", "100.117.34.17")
-PORT = int(os.environ.get("SA3_WORKER_PORT", "7870"))
+_hf = os.environ.get("BEAST_HF_CACHE")
+os.environ.setdefault("HF_HUB_CACHE", str(HOME / _hf if _hf else AI_AUDIO / "models" / "hf-cache"))
+
+WORKDIR = Path(os.environ.get("SA3_WORKDIR", AI_AUDIO.parent))   # ~/$BEAST_WORK
+# binds exactly the host the Mac calls (SA3_BEAST_URL, a private-network address): no auth of its own
+_url = urllib.parse.urlsplit(os.environ.get("SA3_BEAST_URL", ""))
+BIND = os.environ.get("SA3_WORKER_HOST") or _url.hostname or "127.0.0.1"
+PORT = int(os.environ.get("SA3_WORKER_PORT") or _url.port or 7870)
 NAME = os.environ.get("SA3_WORKER_NAME", platform.node())
 # under AI_Audio/: condsrc.tokens only loads conditioning files that live inside the AI_Audio tree
 BLOBS = Path(os.environ.get("SA3_BLOBS", AI_AUDIO / "blobs")).expanduser()
-ARCHIVE = Path(os.environ.get("SA3_ARCHIVE", HOME / "12TBHDD" / "AI_Audio")).expanduser()
-ARCHIVE_MOUNT = Path(os.environ.get("SA3_ARCHIVE_MOUNT", HOME / "12TBHDD")).expanduser()
+ARCHIVE_MOUNT = HOME / os.environ["BEAST_ARCHIVE_MOUNT"] if os.environ.get("BEAST_ARCHIVE_MOUNT") else None
+ARCHIVE = Path(os.environ.get("SA3_ARCHIVE") or (ARCHIVE_MOUNT / "AI_Audio" if ARCHIVE_MOUNT else WORKDIR / "archive")).expanduser()
 SCRATCH = WORKDIR / "scratch"
 LOG = WORKDIR / "worker.log"
 FAKE_BUSY = WORKDIR / "fake_busy"
@@ -168,9 +174,9 @@ def gpu() -> dict:
 
 
 def archive_ok() -> bool:
-    """The 12 TB drive is mounted (nofail: unmounted, the mount point is an empty dir on /home)."""
+    """The archive drive (BEAST_ARCHIVE_MOUNT) is mounted (nofail: unmounted, the mount point is an empty dir on /home)."""
     try:
-        return os.path.ismount(ARCHIVE_MOUNT) and (ARCHIVE.mkdir(parents=True, exist_ok=True) or os.access(ARCHIVE, os.W_OK))
+        return ARCHIVE_MOUNT is not None and os.path.ismount(ARCHIVE_MOUNT) and (ARCHIVE.mkdir(parents=True, exist_ok=True) or os.access(ARCHIVE, os.W_OK))
     except OSError:
         return False
 

@@ -1,6 +1,6 @@
 """Phase-0 parity + speed probe: the same SA3 job on any machine, so the Mac and the box can be compared.
 
-    # on each machine (Mac: the MLX venv; box: ~/SSD2TB/sa3-worker/.venv)
+    # on each machine (Mac: the MLX venv; box: ~/$BEAST_WORK/.venv)
     <python> sa3lab/beast/parity.py dump  --out outputs/beast-parity/<host>   [--seconds 120] [--render 6]
     # then, with both folders on one machine
     <python> sa3lab/beast/parity.py compare outputs/beast-parity/mac outputs/beast-parity/beast

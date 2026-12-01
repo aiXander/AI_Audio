@@ -1,4 +1,4 @@
-"""Remote rendering: the studio's queued jobs render on the RTX 3090 box (`rednax-beast`) when it can.
+"""Remote rendering: the studio's queued jobs render on the GPU box (an RTX 3090) when it can.
 
 The studio stays exactly what it is (UI, gradio queue, Queue modal, sidecars, history, labels);
 only the GPU work of a job moves. studio.py's mlx_call hook (the one cut point, see
@@ -32,7 +32,7 @@ files as a local render. Returns None when the *box* failed (network, 5xx, crash
 studio.py then renders the job on the Mac (one log line). A *render* error (bad anarchy spec, bad
 LoRA) is re-raised with the worker's type and message, so upstream shows it exactly as a local one.
 
-**`gen.backend`** in every sidecar: `{"host": "rednax-beast", "device", "mlx", "job", "code_hash",
+**`gen.backend`** in every sidecar: `{"host": <the box's hostname>, "device", "mlx", "job", "code_hash",
 "net_ms", "raw"}` for a box render, `{"host": "mac"}` for a local one; library.estimate_ms keeps the
 two speed models apart by it.
 
@@ -40,7 +40,7 @@ two speed models apart by it.
 every ARCHIVE_EVERY s while the box answers (`rsync -a`, never deletes); `make archive` /
 `make archive-check` run it by hand. A failure there never touches a render.
 
-Config: SA3_BEAST_URL (default http://100.117.34.17:7870, the box's Tailscale address).
+Config: SA3_BEAST_URL in AI_Audio/.env (the worker's URL; empty = no box, every job renders on the Mac).
 """
 from __future__ import annotations
 
@@ -58,12 +58,13 @@ import urllib.parse
 import uuid
 from pathlib import Path
 
+import envfile  # noqa: F401  (AI_Audio/.env → os.environ, before the config below)
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
 AI_AUDIO = HERE.parent
 OUTPUTS = (AI_AUDIO / "outputs").resolve()
-BEAST_URL = os.environ.get("SA3_BEAST_URL", "http://100.117.34.17:7870")
+BEAST_URL = os.environ.get("SA3_BEAST_URL", "")
 HEALTH_TTL = 10.0
 HEALTH_TIMEOUT = 1.5
 ARCHIVE_EVERY = 300
@@ -111,6 +112,10 @@ def health(force: bool = False) -> dict | None:
     with _lock:
         if not force and time.time() - _health["t"] < HEALTH_TTL:
             return _health["v"]
+    if not BEAST_URL:
+        with _lock:
+            _health.update(t=time.time(), v=None, err="no GPU box set: SA3_BEAST_URL in .env")
+        return None
     try:
         st, body = _request("GET", "/health", timeout=HEALTH_TIMEOUT)
         v, err = (json.loads(body), None) if st == 200 else (None, f"HTTP {st}")
@@ -386,7 +391,7 @@ def render(bound, seg, stopped):
         except Exception as e:  # noqa: BLE001
             events.put({"ev": "_net", "msg": f"{type(e).__name__}: {e}"})
 
-    host = h.get("host") or "rednax-beast"
+    host = h.get("host") or "remote"
     _library.progress_start(bound, host=host)
     _inflight["job"] = jid
     _set_running_on("Beast")
