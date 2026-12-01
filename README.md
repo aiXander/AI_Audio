@@ -6,9 +6,25 @@ Creative hacking on open AI audio models: style transfer, latent morphing, codec
 |---|---|
 | `stable-audio-3/` | submodule: fork of [Stability-AI/stable-audio-3](https://github.com/Stability-AI/stable-audio-3) |
 | `underfit/` | submodule: fork of [dada-bots/underfit](https://github.com/dada-bots/underfit), SA3 LoRA training dashboard |
-| `sa3lab/` | our own SA3 tools: a re-skinned studio web UI and quality benchmarks |
+| `sa3lab/` | our own SA3 tools: the studio web UI (Studio · Library · Composer · Arranger) and quality benchmarks |
 
 Weights, datasets and renders are not in git (`models/`, `audio-data/`, `outputs/`).
+
+## The studio
+
+`sa3lab/studio` runs SA3 locally (MLX on Apple Silicon) behind one web app with four tabs. The goal is an AI-native Ableton: a time-based composition tool with SA3's diffusion model underneath.
+
+**Composer**: arrange renders into a piece. Tracks hold clips from the Library; the *Rewrite* lane is a per-frame strength curve (0 keeps the audio, 1 regenerates it) and the *Conditioning* lane sets what SA3 is prompted with along the timeline. Each render of the section lands as a new take underneath, to audition and compare.
+
+![Composer: two tracks of clips, the Rewrite and Conditioning lanes, and three rendered takes](docs/img/composer.webp)
+
+**Library**: every render with its spectrogram, score, BPM, key and source folder, read from the JSON sidecar saved next to each clip. Sort, search, and send a clip to the Composer with *Add*; *Map* lays the clips out by sound similarity (SAME-L latent fingerprints).
+
+![Library: grid of renders with spectrograms, BPM and scores](docs/img/library.webp)
+
+The filter bar narrows it by tag, BPM range, key, minimum score, folder, source and LoRA:
+
+![Library with filters open: score ≥ 5 leaves 19 of 55 renders](docs/img/library-filters.webp)
 
 ## Clone
 
