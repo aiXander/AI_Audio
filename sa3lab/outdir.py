@@ -85,7 +85,7 @@ def folders() -> list[dict]:
             continue
         n = sum(1 for f in d.iterdir() if f.suffix.lower() in AUDIO_EXT)
         # an empty folder is offered only as a leaf (a fresh session folder someone made, e.g.
-        # outputs/anarchy/session-2-djrum/), never as a parent like anarchy/ or a tool folder
+        # outputs/anarchy/session-3/), never as a parent like anarchy/ or a tool folder
         # (_analysis, _specs, _dadagrid)
         leaf = n == 0 and not any(c.name.startswith("_") for c in d.relative_to(ROOT).parents if c.name) \
             and not d.name.startswith("_") and not any(resolve(str(c)) for c in d.iterdir() if c.is_dir())

@@ -15,7 +15,7 @@ hour. The event concept itself (venue, audience participation) lives in Xander's
 | Build one track | the Composer: pieces on tracks, SA3 inpaints gaps and seams, takes, Fit panel, chained windows past 380 s, plain mixdown to 320 kbps MP3, splice export ([../reference/sa3-composer.md](../reference/sa3-composer.md)) |
 | Sketch a song structure | the Arranger ([sa3-arranger.md](sa3-arranger.md)) |
 | More like a keeper; steer toward a sound | [sa3-sound-level-control.md](sa3-sound-level-control.md) (noise neighbourhoods, keeper LoRA = its handle 7) and [sa3-promptless-anarchy.md](sa3-promptless-anarchy.md) |
-| A style LoRA | `djrum-uts-v1` checkpoints in `stable-audio-3/loras/` (step 2000–14000; Composer project `test_01` uses step 8000 at 0.65); the finetune recipe in `underfit/docs/TODO/sa3-lora-finetune.md` |
+| A style LoRA | artist-a v1 checkpoints in `stable-audio-3/loras/` (files keep the artist's name locally) (step 2000–14000; Composer project `test_01` uses step 8000 at 0.65); the finetune recipe in `underfit/docs/TODO/sa3-lora-finetune.md` |
 | Preview like a DJ | the DJ button on every clip (`sa3lab/djview.py`: CDJ-style scrolling view) |
 | Measure a track | BPM `sa3lab/tempo.py` / `compose.tempo_consensus`, key + LUFS `sa3lab/keyfind.py`, highlights `sa3lab/highlights.py` |
 
@@ -53,7 +53,7 @@ instrument is a separate spec in Xander's notes.
 1. What does "DJ on top of live" mean on stage: rekordbox / CDJs, Traktor, or Ableton Live? It sets the
    export format and whether stems matter.
 2. Which render or project is the finished track, and is it the sound the hour should have? Not
-   identifiable from `outputs/`. Candidates: Composer project `test_01` (~306 s takes, djrum LoRA) or
+   identifiable from `outputs/`. Candidates: Composer project `test_01` (~306 s takes, artist-a LoRA) or
    the top-scored render (8/10, "sitar melody, drum computer beats, psychedelic break core …").
 3. One style for the hour (ambient / downtempo?) or a journey across styles? It decides the LoRA
    strategy in gap 5.

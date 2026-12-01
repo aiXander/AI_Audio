@@ -1,11 +1,11 @@
 {
-  "_comment": "Djrum 'Under Tangled Silence' DoRA v1 on SA3-medium (trained 2026-11-05 as djrum-uts-v1-20261105174615). Template for new runs: copy, change name/dataset_id/demo prompts. Launch: python3 sa3lab/train/uf.py launch <file>. Why each value + how to babysit: underfit/docs/reference/sa3-lora-training.md.",
-  "name": "djrum-uts-v1",
+  "_comment": "Style DoRA v1 (artist-a: one purchased album, kept anonymous in this public repo) on SA3-medium, trained 2026-11-05; the run, dataset and checkpoint files on the GPU box and Mac keep the original artist name (local only). Template for new runs: copy, change name/dataset_id/demo prompts. Launch: python3 sa3lab/train/uf.py launch <file>. Why each value + how to babysit: underfit/docs/reference/sa3-lora-training.md.",
+  "name": "artist-a-v1",
   "gpu": 0,
   "engine": "torch",
   "base_model": "sa3-medium",
   "_base_precision": "omitted on purpose: frozen base stays fp32 as shipped (the form defaults to fp16); ~5 GB more VRAM, more exact DoRA norms",
-  "dataset_id": "djrum-uts-sa3-medium-20261105",
+  "dataset_id": "artist-a-sa3-medium-20261105",
   "lora_type": "dora-rows",
   "rank": 16,
   "lr": "1e-4",
@@ -56,7 +56,7 @@
       "fixed_prompt": true
     },
     {
-      "_what": "djrum-adjacent 1, no trigger: breakbeat/jungle side",
+      "_what": "dataset-adjacent 1, no trigger: breakbeat/jungle side",
       "prompt": "TrackType: Music, VocalType: Instrumental, Genre: Breakbeat, Jungle, Electronic, Instruments: Breakbeat Drums, Sub Bass, Piano, Strings, Moods: Melancholic, Atmospheric, BPM: 170",
       "arc": true,
       "cfg": 1,
@@ -65,7 +65,7 @@
       "duration": 120
     },
     {
-      "_what": "djrum-adjacent 2, no trigger: ambient/acoustic side",
+      "_what": "dataset-adjacent 2, no trigger: ambient/acoustic side",
       "prompt": "TrackType: Music, VocalType: Instrumental, Genre: Ambient, Electronic, Modern Classical, Instruments: Piano, Harp, Cello, Synth Pad, Moods: Contemplative, Dreamy",
       "arc": true,
       "cfg": 1,
