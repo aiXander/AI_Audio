@@ -1,5 +1,9 @@
 # AI_Audio
 
+https://github.com/user-attachments/assets/671dd2e4-fd42-40bd-9b1b-feb106c6af30
+
+*A Composer track played through the studio's DJ view (rendered with `uv run sa3lab/djvideo.py <audio file>`).*
+
 Creative hacking on open AI audio models: style transfer, latent morphing, codec surgery, LoRA finetunes, sampler abuse. The current focus is **Stable Audio 3** (SA3) and its SAME-L codec, and the main tool is a local **studio**: an AI-native take on a DAW, with SA3's diffusion model underneath, built to make finished tracks for a live set.
 
 It runs on an **Apple Silicon Mac** through SA3's MLX runtime. An NVIDIA box is optional, for faster remote renders and LoRA training.
