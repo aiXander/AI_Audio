@@ -1706,7 +1706,8 @@ function paint() {
   S.empty = emptyIssues();
   emptyChip();
   tl.setLanes(lanes());
-  $("bpmbtn").textContent = bpmNow() ? `≈ ${(+bpmNow()).toFixed(1)} BPM ▾` : "no tempo ▾";
+  $("bpmbtn").textContent = bpmNow() ? `${Math.round(bpmNow())} BPM` : "– BPM";
+  $("bpmbtn").title = `${bpmNow() ? `≈ ${(+bpmNow()).toFixed(1)} BPM: ` : "no tempo yet: "}the tempo the clips on the tracks agree on (a live estimate, recomputed on every edit). Click to see which clips are furthest off`;
   bpmPop();
   $("seam").value = String(p.seam ?? 0);
   for (const b of $("cond").querySelectorAll("button")) b.classList.toggle("on", b.dataset.v === condMode());
@@ -1725,14 +1726,14 @@ function paint() {
   $("undo").disabled = !S.undo.length;
   $("redo").disabled = !S.redo.length;
   $("render").disabled = !L;                   // batches stack: Render again while one runs queues another
-  $("render").textContent = S.range ? `Render this section (${nSeeds()} take${nSeeds() === 1 ? "" : "s"})` : `Render ${nSeeds()} take${nSeeds() === 1 ? "" : "s"}`;
-  $("render").title = S.range ? `render only ${fmt(S.range[0])} – ${fmt(S.range[1])} (the blue section; × on the ruler or Esc clears it)${
+  const takes = `${nSeeds()} take${nSeeds() === 1 ? "" : "s"}`;
+  $("render").textContent = "Render";
+  $("render").title = S.range ? `render ${takes} of only ${fmt(S.range[0])} – ${fmt(S.range[1])} (the blue section; × on the ruler or Esc clears it)${
       S.range[1] > L + 1e-3 ? `. It runs ${fmt(S.range[1] - L)} past the last clip: SA3 continues the music there (rounded up to a whole bar)` : ""}`
-    : "render takes of the whole timeline in the studio's queue (each lands as a lane under the tracks). Drag on the ruler to render only a section";
+    : `render ${takes} of the whole timeline in the studio's queue (each lands as a lane under the tracks; Render settings sets how many). Drag on the ruler to render only a section`;
   $("mixdown").disabled = !L;
-  $("mixdown").querySelector("span").textContent = S.range ? "Export section mp3" : "Export mp3";
   $("mixdown").title = S.range
-    ? `export ${fmt(S.range[0])} – ${fmt(Math.min(S.range[1], L))} exactly as it plays (the mix + master, no AI) to an mp3 in outputs/composer/${S.name}/exports/`
+    ? `export the section ${fmt(S.range[0])} – ${fmt(Math.min(S.range[1], L))} exactly as it plays (the mix + master, no AI) to an mp3 in outputs/composer/${S.name}/exports/`
     : `export the whole timeline exactly as it plays (the mix + master, no AI) to an mp3 in outputs/composer/${S.name}/exports/. Drag on the ruler to export only a section`;
   status();
   saveChip();
@@ -2383,7 +2384,7 @@ function saveChip() {
   const b = $("savechip");
   if (!S.proj) return;
   const d = dirty();
-  b.textContent = d ? (S.saved ? "● unsaved" : "● not saved") : `saved ${hhmm(S.saved.at)}`;
+  b.textContent = d ? "● unsaved" : `✓ ${hhmm(S.saved.at)}`;
   b.classList.toggle("dirty", d);
   b.title = d ? (S.saved ? `changed since the last save (${hhmm(S.saved.at)}). ⌘S saves; click for Revert. Edits are autosaved as you go either way.` : "never saved with ⌘S yet (edits are autosaved as you go). ⌘S saves this version.")
     : "this is the saved version. ⌘S overwrites it with the current state.";

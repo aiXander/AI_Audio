@@ -15,7 +15,7 @@
   <div id="projgrp" class="hgrp">
     <select id="proj" class="ui-input" title="the open project (saved automatically under outputs/composer/)"></select>
     <button id="savechip" class="ui-btn small ghost" title="⌘S saves this project's version (every edit is also autosaved as you go)">⌘S</button>
-    <button id="new" class="ui-btn small ghost" title="start a new, empty project">+ New</button>
+    <button id="new" class="ui-btn small ghost iconbtn" aria-label="New project" title="start a new, empty project"><svg class="ui-icon" aria-hidden="true"><use href="/sa3/ui/icons.svg#plus"/></svg></button>
     <button id="wipe" class="ui-btn small ghost iconbtn" aria-label="Wipe composition" title="Wipe composition: clear the tracks, Rewrite and Conditioning lanes of this project (asks first; render settings, the library and the takes stay; ⌘Z undoes it)"><svg class="ui-icon" aria-hidden="true"><use href="/sa3/ui/icons.svg#trash"/></svg></button>
     <input id="newname" class="ui-input" placeholder="name, Enter" title="letters, digits, - and _ ; Enter creates it, Esc cancels" hidden>
     <button id="bpmbtn" class="ui-btn small ghost mono" title="the tempo the clips on the tracks agree on (a live estimate, recomputed on every edit): click to see which clips are furthest off">– BPM</button>
@@ -40,7 +40,7 @@
           <button data-v="keys" title="your own sources at chosen times, edited on the Conditioning lane">Keypoints</button></div></div>
         <span id="condnote" class="note"></span></div>
     </div>
-    <button id="mixdown" class="ui-btn" title="export the timeline as it plays (no AI) to an mp3"><svg class="ui-icon" aria-hidden="true"><use href="/sa3/ui/icons.svg#download"/></svg> <span>Export mp3</span></button>
+    <button id="mixdown" class="ui-btn" title="export the timeline as it plays (no AI) to an mp3"><svg class="ui-icon" aria-hidden="true"><use href="/sa3/ui/icons.svg#download"/></svg> <span>Export</span></button>
     <button id="render" class="ui-btn primary" title="render takes of the current timeline in the studio's queue (each lands as a lane under the tracks)">Render</button>
   </div>
   <span id="status" class="ui-chip dim" hidden></span>
