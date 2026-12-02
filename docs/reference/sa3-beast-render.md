@@ -5,7 +5,7 @@ The Mac's studio keeps its UI, gradio queue, sidecars and history; only the GPU 
 ## Where the code lives
 
 - `sa3lab/engine.py`: the render path both machines install (`engine.install`): noise canvas, segments sampler, condmix, condsrc, anarchy, the in-render stop/progress checks (through injected `Hooks`), and the `CAPTURES` registry.
-- `sa3lab/remote.py`: Mac side. `target()` (Auto / Mac only + `/health`), `build_job` (files → blobs), `render` (stream, cancel, fetch, restore captures), `gen.backend`, the `/sa3/remote` routes, the archive thread. `remote.js/.css`: the Render-on chip next to Queue, a local / remote toggle (menu "Remote · GPU box" = pref `auto`, "Local only" = pref `mac`).
+- `sa3lab/remote.py`: Mac side. `target()` (Auto / Mac only + `/health`), `build_job` (files → blobs), `render` (stream, cancel, fetch, restore captures), `gen.backend`, the `/sa3/remote` routes, the archive thread. `remote.js/.css`: the Render-on chip next to Queue: where jobs go and why (`status()`'s `short` + `hint`), pulsing while one renders; menu "Remote · GPU box" = pref `auto`, "Local only" = pref `mac`. The kit's queue pill (`ui/shell.js` `queueWidget`) shows the same destination on every tab.
 - `sa3lab/beast/worker.py`: box side (FastAPI on :7870). Route table and behaviour in its docstring. `sa3-worker.service` is its unit.
 - `sa3lab/beast/codehash.py`: the render-path code hash, stdlib only (the shell scripts run it too).
 - `sa3lab/beast/smoke.py`: drives the worker directly with one job. `sa3lab/beast/parity.py`: the noise/render parity + speed probe, run on both machines.
