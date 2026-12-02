@@ -909,21 +909,19 @@ def piece_anchors(pc: dict) -> list:
 
 def global_anchor(lay: dict, proj: dict | None) -> dict:
     """The one anchor of a "global" project and the fallback for imports: `anchor` when set,
-    else the longest piece's (anchor_of: a promoted base take gives its dominant anchor)."""
+    else the longest piece's (anchor_of: a promoted base take gives its dominant anchor), else
+    (every piece an import) muted: SA3's no-prompt input, until a prompt is set."""
     a = (proj or {}).get("anchor")
     if a and not (condsrc.muted(a) and not condsrc.has_source(a)):
         return condsrc.expand(a)
     if a:                                              # {"mute": true}: the longest piece's, muted
-        try:
-            return {**global_anchor(lay, {}), "mute": True}
-        except SystemExit:
-            return {"mute": True}
+        return {**global_anchor(lay, {}), "mute": True}
     for pc in sorted(lay["pieces"], key=lambda pc: -pc["dur"]):
         try:
             return anchor_of(pc)
         except SystemExit:
             continue
-    raise SystemExit("no piece has conditioning (all imports?): set a global anchor (a prompt) in the project")
+    return {"mute": True}
 
 
 def _sample(keys, t) -> np.ndarray:
