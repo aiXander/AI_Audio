@@ -1,9 +1,12 @@
 () => {
-  // Render-on chip next to Queue (remote.py): a local / remote toggle. "Remote" (green) while the
-  // RTX 3090 box takes jobs, "Local" otherwise (hover: why). Click → Remote (box when free, else
-  // local) / Local only. Pref values stay "auto" / "mac".
+  // Render-on chip next to Queue (remote.py): where renders go, and why. "GPU box" (green) while the
+  // RTX 3090 box takes jobs; "Mac · <why>" (amber) when Remote is chosen but the box can't take one;
+  // "Mac" (violet) when pinned to Local only. The dot pulses while a job renders, on the host it
+  // renders on. Click → menu: a status block (now, next job, what to do) + Remote / Local only.
+  // Pref values stay "auto" / "mac".
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-  let st = null, pop = null;
+  const code = (s) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");     // hints quote commands in backticks
+  let st = null, prog = null, pop = null;
 
   async function load(method, body) {
     try {
@@ -11,6 +14,10 @@
                                                  : { cache: "no-store" });
       if (r.ok) st = await r.json();
     } catch (e) { /* server restarting */ }
+    paint();
+  }
+  async function poll() {
+    try { prog = await (await fetch("sa3/progress", { cache: "no-store" })).json(); } catch (e) { prog = null; }
     paint();
   }
   function mount() {
@@ -26,28 +33,45 @@
     paint();
     return true;
   }
+  const onBox = (host) => host && host !== "mac";
+  const boxName = () => (st && st.health && st.health.host) || "GPU box";
   function paint() {
     const b = document.getElementById("sa3-rchip");
     if (!b || !st) return;
-    const beast = st.target === "beast";
-    b.classList.toggle("beast", beast);
-    b.classList.toggle("pinned", st.pref === "mac");
-    b.querySelector("span").textContent = beast ? "Remote" : (st.pref === "mac" ? "Local" : "Local (fallback)");
-    const h = st.health;
-    b.title = beast
-      ? `Remote: rendering on ${h.host} (${h.device || "GPU"}, MLX ${h.mlx_version})` + (h.loaded && h.loaded.length ? "" : " · models load on the first job")
-      : `Local: rendering on this machine (${st.reason || ""})`;
+    const live = prog && prog.active, here = live ? (onBox(prog.host) ? "beast" : "mac") : st.target;
+    const fallback = here === "mac" && st.pref !== "mac";
+    b.classList.toggle("beast", here === "beast");
+    b.classList.toggle("pinned", here === "mac" && st.pref === "mac");
+    b.classList.toggle("fallback", fallback);
+    b.classList.toggle("live", !!live);
+    const where = here === "beast" ? "GPU box" : "Mac";
+    b.querySelector("span").textContent = (live ? "Rendering on " : "") + where + (fallback && st.short ? ` · ${st.short}` : "");
+    b.title = here === "beast"
+      ? `${live ? "Rendering" : "Renders go"} to ${boxName()} (${(st.health && st.health.device) || "GPU"}). Click for details.`
+      : `${live ? "Rendering" : "Renders go"} to this Mac: ${st.reason || ""}. Click for details.`;
     if (pop && pop.classList.contains("open")) build();
   }
   function build() {
-    const h = st && st.health;
+    const h = (st && st.health) || {};
+    const live = prog && prog.active;
     const row = (v, label, sub) => `<button type="button" class="rc-opt${st && st.pref === v ? " on" : ""}" data-v="${v}">
         <b>${label}</b><span>${sub}</span></button>`;
+    const now = !st ? "…" : live
+      ? `<b class="${onBox(prog.host) ? "ok" : "warn"}">Rendering on ${onBox(prog.host) ? esc(boxName()) : "this Mac"}</b>${prog.phase ? ` · ${esc(prog.phase)}` : ""}`
+      : "idle";
+    const next = !st ? "…" : st.target === "beast"
+      ? `<b class="ok">${esc(boxName())}</b>${h.loaded && h.loaded.length ? "" : " · models load on the first job"}`
+      : `<b class="${st.pref === "mac" ? "" : "warn"}">this Mac</b> · ${esc(st.short || st.reason || "")}`;
+    const box = h.device ? `${esc(h.host)} · ${esc(h.device)}${h.vram_free_gb != null ? ` · ${h.vram_free_gb} GB VRAM free` : ""}` : "";
     pop.innerHTML = `<div class="rc-h">Render on</div>
-      ${row("auto", "Remote · GPU box", "render on the RTX 3090 box; falls back to local when it’s busy or offline")}
-      ${row("mac", "Local only", "render on this machine, never send jobs to the box")}
-      <div class="rc-foot">${st && st.target === "beast" ? `● ${esc(h.host)} ready${h.loaded && h.loaded.length ? "" : " (models load on the first job)"}`
-        : `● Local: ${esc(st ? st.reason : "…")}`}</div>`;
+      <div class="rc-st">
+        <div><span>Now</span>${now}</div>
+        <div><span>Next job</span>${next}</div>
+        ${st && st.hint && st.target !== "beast" ? `<div class="rc-hint">${code(st.hint)}</div>` : ""}
+        ${box ? `<div class="rc-box">${box}</div>` : ""}
+      </div>
+      ${row("auto", "Remote · GPU box", "render on the RTX 3090 box; falls back to this Mac when it’s busy or offline")}
+      ${row("mac", "Local only", "render on this Mac, never send jobs to the box")}`;
   }
   function toggle(want) {
     if (!pop) {
@@ -74,5 +98,7 @@
 
   const t = setInterval(() => { if (mount()) clearInterval(t); }, 300);
   load();
+  poll();
   setInterval(() => { if (!document.hidden) load(); }, 10000);
+  setInterval(() => { if (!document.hidden) poll(); }, 2000);
 }

@@ -55,6 +55,16 @@ select.ui-input { padding-right: 4px; }
 .ui-shell .q { font-family: var(--mono); font-size: 11.5px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
 .ui-shell button.q { background: none; border: 1px solid transparent; border-radius: var(--r-s); padding: 4px 8px; cursor: pointer; }
 .ui-shell button.q:hover { border-color: var(--line); background: var(--panel-2); color: var(--text-2); }
+.ui-shell .q { white-space: nowrap; }
+.ui-shell .q > span:not(.dst), .ui-shell .q .bar { flex: none; }
+.ui-shell .q .dst { display: inline-flex; align-items: center; gap: 6px; min-width: 48px; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-shell .q .dst i { flex: none; width: 7px; height: 7px; border-radius: 99px; background: #9b8cff; }
+.ui-shell .q .dst.box { color: #86efac; }
+.ui-shell .q .dst.box i { background: #4ade80; box-shadow: 0 0 6px rgba(74,222,128,0.8); }
+.ui-shell .q .dst.fb { color: #fcd9a0; }
+.ui-shell .q .dst.fb i { background: #f5a83c; box-shadow: 0 0 6px rgba(245,168,60,0.7); }
+.ui-shell .q .dst.live i { animation: ui-qpulse 1.1s ease-in-out infinite; }
+@keyframes ui-qpulse { 50% { transform: scale(1.7); opacity: .45; } }
 .ui-shell .q .bar { width: 90px; height: 4px; border-radius: 4px; background: var(--panel-3); overflow: hidden; }
 .ui-shell .q .bar b { display: block; height: 100%; background: var(--accent); width: 0; transition: width .4s; }
 /* inside the tab host (app.js): the host's brand + tabs sit over this gap; the page's widgets follow */

@@ -7,13 +7,14 @@ running upstream's `run_generation` on the Mac's MLX thread, and gets the same `
 float32, timings)` back, so the peak guard, gen record, file name, mp3, sidecar and history that
 follow are unchanged. The box runs the same render code (engine.py) in `sa3lab/beast/worker.py`.
 
-**The Render-on chip** (remote.js, next to Queue), a local / remote toggle: `Remote` (green) while
-the box is reachable, not busy and running the same code, else `Local` (`Local (fallback)` when Remote
-is chosen but the box can't take the job; reason on hover). Its menu: **Remote · GPU box** (pref
+**The Render-on chip** (remote.js, next to Queue), a local / remote toggle: `GPU box` (green) while
+the box is reachable, not busy and running the same code, else `Mac · <why>` (amber when Remote is
+chosen but the box can't take the job; the menu adds what to do); the dot pulses while a job renders.
+The kit's queue pill (ui/shell.js queueWidget, on every tab) shows the same destination. Its menu: **Remote · GPU box** (pref
 `auto`, the default: the box when available, else local) or **Local only** (pref `mac`), kept as
 `render_on` in `.studio_prefs.json`.
 
-    GET  /sa3/remote                 → {"pref", "target", "reason", "host", "health"}
+    GET  /sa3/remote                 → {"pref", "target", "reason", "short", "hint", "host", "health", "rendering_here"}
     POST /sa3/remote {"pref": "auto"|"mac"}
 
 **`target()`** = "beast" when the pref is Auto and the worker's `/health` (cached HEALTH_TTL s) is ok,
@@ -140,26 +141,42 @@ def pref() -> str:
 
 
 def status() -> dict:
+    """Where the next job renders, and why. `reason` = the full why (log lines); `short` + `hint` =
+    the same for the UI (the Render-on chip, the kit's queue pill): a few words and what to do."""
     p = pref()
     h = health()                                       # also on Mac only: the chip still shows the box's state
-    out = {"pref": p, "target": "mac", "reason": None, "host": (h or {}).get("host"), "code_hash": CODE_HASH,
-           "health": h, "rendering_here": bool(_inflight["job"])}
+    out = {"pref": p, "target": "mac", "reason": None, "short": None, "hint": None, "host": (h or {}).get("host"),
+           "code_hash": CODE_HASH, "health": h, "rendering_here": bool(_inflight["job"])}
+
+    def why(reason, short, hint=None):
+        out.update(reason=reason, short=short, hint=hint)
     if p == "mac":
-        out["reason"] = "Local only (set in this menu)"
+        why("Local only (set in this menu)", "local only", "pick Remote · GPU box to render on the box")
     elif h is None:
-        out["reason"] = f"box unreachable ({_health['err'] or 'no answer'})"
+        err = _health["err"] or "no answer"
+        why(f"box unreachable ({err})", "no box set" if not BEAST_URL else "box offline",
+            "set SA3_BEAST_URL in .env" if not BEAST_URL else "is the box on and on Tailscale? `make beast-logs`")
     elif not h.get("ok"):
-        out["reason"] = "box worker not ok"
+        why("box worker not ok", "box worker error", "`make beast-logs`")
     elif h.get("busy"):
-        out["reason"] = h.get("busy_reason") or "box GPU busy"
+        procs = h.get("other_gpu_procs") or []
+        who = ", ".join(f"{_proc_label(q.get('name'))} {q.get('gb', 0):.1f} GB" for q in procs)
+        why(h.get("busy_reason") or "box GPU busy", f"box GPU busy: {who}" if who else "box GPU busy",
+            "free that VRAM (quit it) and the box takes the next job" if who else None)
     elif h.get("code_hash") != CODE_HASH:
-        out["reason"] = (f"box runs other code ({h.get('code_hash')} vs this studio's {CODE_HASH}): "
-                         "`make start` deploys it")
+        why(f"box runs other code ({h.get('code_hash')} vs this studio's {CODE_HASH}): `make start` deploys it",
+            "box runs other code", "`make start` deploys this code to the box")
     elif h.get("rendering") and not _inflight["job"]:
-        out["reason"] = "box is rendering another client's job"
+        why("box is rendering another client's job", "box rendering another job", "the box takes the next job when it's done")
     else:
         out["target"] = "beast"
     return out
+
+
+def _proc_label(name) -> str:
+    """'ComfyUI/.venv/bin/python' → 'ComfyUI': the first path part that isn't venv/bin noise."""
+    parts = [x for x in re.split(r"[/\\]", str(name or "")) if x and x not in (".venv", "venv", "bin", "home")]
+    return parts[0] if parts else "another process"
 
 
 _last_target = {"v": None}

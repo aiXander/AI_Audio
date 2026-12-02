@@ -50,19 +50,36 @@ export function mountShell(host, { active } = {}) {
 
 // the studio's render progress in a header chip (polled every 2 s); a click opens the Queue modal
 // (ui/queue.js, the same one as the studio's Queue button)
+// The studio's queue pill: where the running job renders (GPU box / Mac, from /sa3/progress's host)
+// or, idle, where the next one goes (/sa3/remote; a Mac fallback says why). Dot: green box, amber
+// Mac fallback, violet Mac by choice (the studio's Render-on chip sets that).
 export function queueWidget(q) {
   q.onclick = async () => (await import("/sa3/ui/queue.js")).toggleQueue();
+  let rs = null;
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  async function remote() {
+    try { rs = await (await fetch("/sa3/remote", { cache: "no-store" })).json(); } catch (e) { /* keep the last */ }
+  }
+  function dest(host) {                             // host: the running job's ("mac" | box name), else the next job's
+    const box = host ? host !== "mac" : rs && rs.target === "beast";
+    const why = !box && rs && rs.pref !== "mac" ? rs.short : "";
+    const cls = box ? "box" : rs && rs.pref === "mac" ? "mac" : "fb";
+    q.title = !rs ? "" : box ? `Renders on ${(rs.health && rs.health.host) || "the GPU box"}`
+      : `Renders on this Mac: ${rs.reason || ""}${rs.hint ? `\n→ ${rs.hint.replace(/`/g, "")}` : ""}`;
+    return `<span class="dst ${cls}"><i></i>${box ? "GPU box" : "Mac"}${why ? ` · ${esc(why)}` : ""}</span>`;
+  }
   async function poll() {
     try {
       const d = await (await fetch("/sa3/progress", { cache: "no-store" })).json();
-      if (!d.active) q.innerHTML = d.waiting ? `${d.waiting} waiting` : "studio idle";
+      if (!d.active) q.innerHTML = `${d.waiting ? `${d.waiting} waiting` : "idle"} → ${dest()}`;
       else {
         const tot = d.elapsed_s + d.left_s, pct = tot > 0 ? Math.min(100, (100 * d.elapsed_s) / tot) : 0;
-        q.innerHTML = `<span>${d.phase || "rendering"} · ${Math.round(d.left_s)} s left${d.waiting ? ` · ${d.waiting} waiting` : ""}</span><span class="bar"><b style="width:${pct.toFixed(0)}%"></b></span>`;
+        q.innerHTML = `${dest(d.host || "mac").replace('class="dst', 'class="dst live')}<span>${d.phase || "rendering"} · ${Math.round(d.left_s)} s left${d.waiting ? ` · ${d.waiting} waiting` : ""}</span><span class="bar"><b style="width:${pct.toFixed(0)}%"></b></span>`;
       }
     } catch (e) { q.textContent = "studio offline"; }
   }
-  poll();
+  remote().then(poll);
+  setInterval(() => { if (!document.hidden) remote(); }, 10000);
   return setInterval(poll, 2000);
 }
 
