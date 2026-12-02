@@ -69,7 +69,8 @@
 // canvas gets too short for them).
 // Wheel: ⌘/ctrl (or pinch) zooms at the cursor, otherwise pans. Click the ruler to seek.
 // Section: with `onRange(r | null)` a drag on the ruler marks a time range (snapped; drawn blue across
-// every lane): drag its edges in the ruler to adjust it, its × clears it; onRange fires on release
+// every lane): drag its edges in the ruler to resize it, drag inside it to move it whole, its × clears
+// it (a click inside it still seeks); onRange fires on release
 // and on clear. tl.setRange([t0, t1] | null) sets it from the page (no callback). Without onRange a
 // ruler drag scrubs the playhead. `rangePast: s` lets a section run up to s seconds past the end.
 
@@ -225,7 +226,7 @@ export class Timeline {
     if (Math.abs(px - this.rangeX()) <= 8) return "x";
     if (Math.abs(px - xa) <= 5) return "a";
     if (Math.abs(px - xb) <= 5) return "b";
-    return null;
+    return px > xa && px < xb ? "move" : null;
   }
   rangeX() { const xb = this.x(this.range[1]); return xb + 22 < this.W ? xb + 11 : xb - 11; }
   redraw() {
@@ -291,6 +292,7 @@ export class Timeline {
       const seek = (ev) => { const t = Math.max(0, Math.min(this.length, this.t(this.pos(ev)[0]))); if (this.o.onSeek) this.o.onSeek(t); };
       const rh = this.o.onRange && this.rangeHit(px);
       if (rh === "x") { this.range = null; this.o.onRange(null); this.redraw(); return; }
+      if (rh === "move") { this.drag = { kind: "rmove", x0: px, grab: this.t(px), p0: this.range.slice(), seek }; return; }   // seeks on release if it never moved
       if (rh) { this.drag = { kind: "range", fix: this.range[rh === "a" ? 1 : 0], p: this.range.slice() }; return; }
       seek(e);
       this.drag = this.o.onRange ? { kind: "rsel", x0: px, a: this.t(px) } : { kind: "scrub", seek };
@@ -337,7 +339,7 @@ export class Timeline {
   tip(px, py) {                                                 // native tooltip: lane gutter labels + items
     let s = "";
     if (py < RULER) s = px < this.o.gutter ? "" : !this.o.onRange ? "click or drag: move the playhead"
-      : { x: "clear the section", a: "drag: move the section's start", b: "drag: move the section's end" }[this.rangeHit(px)] || "click: move the playhead · drag: mark a section";
+      : { x: "clear the section", a: "drag: move the section's start", b: "drag: move the section's end", move: "drag: move the whole section · click: move the playhead" }[this.rangeHit(px)] || "click: move the playhead · drag: mark a section";
     else {
       const r = this.laneRects().find((q) => this.inY(q, py));
       if (r && px < this.o.gutter) s = r.lane.tip || "";
@@ -399,7 +401,7 @@ export class Timeline {
     if (!d) {
       const h = py >= RULER ? this.hit(px, py) : { it: null };
       this.hEdge = this.edgeAt(px, py);
-      const c = this.hEdge ? "row-resize" : py < RULER && px >= this.o.gutter ? ({ x: "pointer", a: "ew-resize", b: "ew-resize" }[this.o.onRange && this.rangeHit(px)] || "col-resize") : px < this.o.gutter ? (h.r && h.r.lane.onGutter ? "pointer" : "default") : h.marker ? "grab" : h.it && !(h.it.under && h.r.lane.onDraw) ? ({ l: "ew-resize", r: "ew-resize", move: "grab" }[h.mode] || "pointer")
+      const c = this.hEdge ? "row-resize" : py < RULER && px >= this.o.gutter ? ({ x: "pointer", a: "ew-resize", b: "ew-resize", move: "grab" }[this.o.onRange && this.rangeHit(px)] || "col-resize") : px < this.o.gutter ? (h.r && h.r.lane.onGutter ? "pointer" : "default") : h.marker ? "grab" : h.it && !(h.it.under && h.r.lane.onDraw) ? ({ l: "ew-resize", r: "ew-resize", move: "grab" }[h.mode] || "pointer")
         : h.r && h.r.lane.onDraw ? "crosshair" : "default";
       if (c !== this.cursor) { this.cursor = c; this.cv.style.cursor = c; }
       this.redraw();
@@ -407,6 +409,15 @@ export class Timeline {
     }
     if (d.kind === "scrub") return d.seek(e);
     const rmax = this.length + (this.o.rangePast || 0);
+    if (d.kind === "rmove") {                                    // the whole section, length kept, start snapped
+      if (!d.moved && Math.abs(px - d.x0) <= 3) return;
+      d.moved = true;
+      const len = d.p0[1] - d.p0[0], a = Math.max(0, Math.min(rmax - len, this.snap(d.p0[0] + this.t(px) - d.grab, e)));
+      d.p = [a, a + len];
+      if (this.cursor !== "grabbing") { this.cursor = "grabbing"; this.cv.style.cursor = "grabbing"; }
+      this.redraw();
+      return;
+    }
     if (d.kind === "rsel") { if (Math.abs(px - d.x0) <= 3) return; d.kind = "range"; d.fix = Math.max(0, Math.min(rmax, this.snap(d.a, e))); }
     if (d.kind === "range") {
       const t = Math.max(0, Math.min(rmax, this.snap(this.t(px), e)));
@@ -458,6 +469,12 @@ export class Timeline {
     if (!d) return;
     if (d.kind === "lane") { const [px, py] = this.pos(e); d.lane.pointer("up", e, this.lanePos(d.r, px, py)); this.redraw(); return; }
     if (d.kind === "lresize") { if (d.h != null) d.lane.onResize(d.h, true); this.redraw(); return; }
+    if (d.kind === "rmove") {
+      if (!d.moved) d.seek(e);
+      else { this.range = d.p; this.o.onRange(d.p.slice()); }
+      this.redraw();
+      return;
+    }
     if (d.kind === "range") {
       if (d.p && d.p[1] - d.p[0] >= 0.25) { this.range = d.p; this.o.onRange(d.p.slice()); }
       this.redraw();
@@ -586,7 +603,7 @@ export class Timeline {
   }
 
   paintRange(g, rects) {                                        // the marked section: blue over the ruler + every lane
-    const d = this.drag, r = d && d.kind === "range" && d.p ? d.p : this.range;
+    const d = this.drag, live = d && (d.kind === "range" || (d.kind === "rmove" && d.moved)), r = live && d.p ? d.p : this.range;
     if (!r) return;
     const G = this.o.gutter, bottom = this.bottomOf(rects);
     const xa = this.x(r[0]), xb = this.x(r[1]), a = Math.max(G, xa), b = Math.min(this.W - 8, xb);
@@ -595,11 +612,12 @@ export class Timeline {
       g.fillStyle = "rgba(124,196,255,0.30)"; g.fillRect(a, 0, b - a, RULER);
       const s = `${(r[1] - r[0]).toFixed(1)} s`;
       g.font = "600 10.5px Inter, sans-serif"; g.textBaseline = "middle";
-      if (b - a > g.measureText(s).width + 12) { g.fillStyle = "#dff0ff"; g.fillText(s, a + 6, RULER - 9); }
+      const w = g.measureText(s).width, xr = !live && this.rangeX() < xb ? Math.min(b, xb - 22) : b;   // right-aligned, left of an inside ×
+      if (xr - a > w + 12) { g.fillStyle = "#dff0ff"; g.textAlign = "right"; g.fillText(s, xr - 6, RULER - 9); g.textAlign = "left"; }
     }
     g.fillStyle = "rgba(124,196,255,0.9)";
     for (const x of [xa, xb]) if (x >= G && x <= this.W) g.fillRect(x - 0.75, 0, 1.5, bottom);
-    if (d && d.kind === "range") return;
+    if (live) return;
     const cx = this.rangeX(), cy = RULER / 2;                     // × clears it
     if (cx < G) return;
     g.fillStyle = "#7cc4ff"; g.beginPath(); g.arc(cx, cy, 7.5, 0, 7); g.fill();
