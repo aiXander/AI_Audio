@@ -50,7 +50,9 @@ PAGE = {"title": "Composer phase 0 · gap conditioning · blind A/B",
 
 def takes(root: Path, name: str) -> list[tuple[str, int, Path, dict]]:
     out = []
-    for sc in sorted((root / name / "takes").glob("*.mp3.json")):
+    for sc in sorted((root / name / "takes").glob("*.json")):
+        if Path(sc.stem).suffix not in (".flac", ".mp3", ".wav"):   # audio sidecars only
+            continue
         d = json.loads(sc.read_text())
         c = (d.get("gen") or {}).get("composite") or {}
         if c.get("project") == name:

@@ -103,7 +103,7 @@ def build(n: int, seed: int = 0) -> None:
         tid = f"t{len(trips):02d}"
         files = {}
         for key, k in (("A", a), ("sound", best), (kind, c)):
-            f = f"{tid}_{key}.wav"
+            f = f"{tid}_{key}.flac"
             cut(rows[k][0], rows[k][1], ROOT / "clips" / f)
             files[key] = f
         order = ["sound", kind]

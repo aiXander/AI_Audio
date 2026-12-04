@@ -1,13 +1,13 @@
-"""Arranger template → rough stereo WAV (+ control curves) for SA3 audio-to-audio.
+"""Arranger template → rough stereo FLAC (+ control curves) for SA3 audio-to-audio.
 
     stable-audio-3/optimized/mlx/.venv/bin/python sa3lab/arranger/render.py \
         (template.json | --preset melodic-build-drop) [--stems]
-    → prints the WAV path
+    → prints the FLAC path
 
-**The template JSON is the source of truth**; the WAV is a pure function of it and the
-renderer's code, so its name carries a hash of both (canonical JSON + CODE_ID): `<slug>_<bpm>bpm_<key><scale>_<hash10>.wav`
+**The template JSON is the source of truth**; the FLAC (24-bit) is a pure function of it and the
+renderer's code, so its name carries a hash of both (canonical JSON + CODE_ID): `<slug>_<bpm>bpm_<key><scale>_<hash10>.flac`
 under `outputs/arranger/<slug>/renders/`, next to
-- `<same>.json`: the frozen template, the resolved events (compose.resolve), the WAV's
+- `<same>.json`: the frozen template, the resolved events (compose.resolve), the audio's
   sha256 and timing, so a render reproduces even after a generator changes;
 - `<same>.controls.npz`: per-frame curves at SA3's latent rate (44100/4096 ≈ 10.77 Hz, one
   frame per SAME-L latent frame): `chroma` (T,12, from the note events, level-weighted),
@@ -15,10 +15,10 @@ under `outputs/arranger/<slug>/renders/`, next to
   snare/hats velocity sums), `activity` (T,7 per-lane RMS), `lead_pitch` (T, MIDI or −1),
   `section` (T, index). These are the future targets for probe guidance / trained melody
   control (docs/TODO/sa3-sound-level-control.md, handles 8/9);
-- `stems/<lane>.wav` only with --stems (disk is tight).
-`outputs/arranger/index.json` maps each WAV's sha256 → its template + hash; the studio's
+- `stems/<lane>.flac` only with --stems (disk is tight).
+`outputs/arranger/index.json` maps each render's sha256 → its template + hash; the studio's
 arranger add-on (sa3lab/arranger_link.py) reads it to stamp `gen.arranger` on renders whose
-a2a input is an arranger WAV (gradio hands the studio a temp copy, so the hash is the link).
+a2a input is an arranger render (gradio hands the studio a temp copy, so the hash is the link).
 
 Template schema (v1; presets.py has full examples; missing keys take LANE_DEFAULTS):
     {"schema": 1, "name": str, "bpm": 120, "key": "A", "scale": "minor", "swing": 0..0.5,
@@ -61,7 +61,7 @@ from synth import SR  # noqa: E402
 
 RENDER_V = 1
 # the hash covers the renderer's own code too, so editing a generator or a synth voice can
-# never serve a stale cached WAV for an unchanged template
+# never serve a stale cached render for an unchanged template
 CODE_ID = hashlib.sha256(b"".join((HERE / f).read_bytes() for f in ("compose.py", "synth.py", "render.py"))).hexdigest()[:8]
 OUT = HERE.parents[1] / "outputs" / "arranger"
 FRAME = 4096                      # SAME-L latent hop: 44100 / 4096 ≈ 10.77 frames/s
@@ -133,7 +133,7 @@ def render_path(t: dict) -> Path:
     sl = slug(t["name"])
     key = compose.NOTE_NAMES[compose.key_pc(t["key"])].replace("#", "s")
     sc = {"minor": "m", "major": "", "harmonic_minor": "hm"}.get(t["scale"], t["scale"][:3])
-    return OUT / sl / "renders" / f"{sl}_{int(round(float(t['bpm'])))}bpm_{key}{sc}_{template_hash(t)}.wav"
+    return OUT / sl / "renders" / f"{sl}_{int(round(float(t['bpm'])))}bpm_{key}{sc}_{template_hash(t)}.flac"
 
 
 def seconds_of(t: dict) -> float:
@@ -300,12 +300,12 @@ def render(t: dict, stems: bool = False, out: Path | None = None) -> dict:
     fade = int(0.05 * SR)
     master[:, -fade:] *= np.linspace(1, 0, fade)[None]
     wav.parent.mkdir(parents=True, exist_ok=True)
-    sf.write(str(wav), master.T, SR, subtype="PCM_16")
+    sf.write(str(wav), master.T, SR, subtype="PCM_24")   # tanh-saturated to ≤ 0.89: no clipping
     if stems:
         sd = wav.parent / "stems" / wav.stem
         sd.mkdir(parents=True, exist_ok=True)
         for lane, lb in lane_bufs.items():
-            sf.write(str(sd / f"{lane}.wav"), np.clip(lb * scale * 0.89, -1, 1).T, SR, subtype="PCM_16")
+            sf.write(str(sd / f"{lane}.flac"), np.clip(lb * scale * 0.89, -1, 1).T, SR, subtype="PCM_24")
     _write_controls(ctl_p, t, res, master, lane_bufs, N)
     sha = hashlib.sha256(wav.read_bytes()).hexdigest()
     h = template_hash(t)

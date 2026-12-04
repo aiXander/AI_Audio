@@ -63,7 +63,7 @@ def _prune(slug: str) -> None:
     if not d.is_dir():
         return
     sent = {Path(r["wav"]).name for r in _index().values() if r.get("sent")}
-    wavs = sorted(d.glob("*.wav"), key=lambda p: p.stat().st_mtime, reverse=True)
+    wavs = sorted((p for p in d.iterdir() if p.suffix in (".flac", ".wav")), key=lambda p: p.stat().st_mtime, reverse=True)
     for w in wavs[KEEP_RENDERS:]:
         if w.name in sent:
             continue
@@ -146,7 +146,7 @@ def audio(path: str):
     p = Path(path).resolve()
     if OUT.resolve() not in p.parents or not p.is_file():
         return JSONResponse({"error": "not an arranger render"}, 404)
-    return FileResponse(p, media_type="audio/wav")
+    return FileResponse(p, media_type="audio/flac" if p.suffix == ".flac" else "audio/wav")
 
 
 @app.get("/api/progression")

@@ -12,7 +12,7 @@ hour. The event concept itself (venue, audience participation) lives in Xander's
 
 | Need | Already there |
 |---|---|
-| Build one track | the Composer: pieces on tracks, SA3 inpaints gaps and seams, takes, Fit panel, chained windows past 380 s, plain mixdown to 320 kbps MP3, splice export ([../reference/sa3-composer.md](../reference/sa3-composer.md)) |
+| Build one track | the Composer: pieces on tracks, SA3 inpaints gaps and seams, takes, Fit panel, chained windows past 380 s, plain mixdown to 24-bit FLAC, splice export ([../reference/sa3-composer.md](../reference/sa3-composer.md)) |
 | Sketch a song structure | the Arranger ([sa3-arranger.md](sa3-arranger.md)) |
 | More like a keeper; steer toward a sound | [sa3-sound-level-control.md](sa3-sound-level-control.md) (noise neighbourhoods, keeper LoRA = its handle 7) and [sa3-promptless-anarchy.md](sa3-promptless-anarchy.md) |
 | A style LoRA | artist-a v1 checkpoints in `stable-audio-3/loras/` (files keep the artist's name locally) (step 2000–14000; Composer project `test_01` uses step 8000 at 0.65); the finetune recipe in `underfit/docs/TODO/sa3-lora-finetune.md` |

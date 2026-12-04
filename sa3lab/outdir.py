@@ -34,9 +34,10 @@ from pathlib import Path
 
 from fastapi import Request  # module level: FastAPI resolves route annotations from globals
 
+from persist import AUDIO_EXT
+
 ROOT = (Path(__file__).resolve().parents[1] / "outputs").resolve()
 STATE = ROOT / ".sa3_outdir.json"
-AUDIO_EXT = {".mp3", ".wav"}
 SKIP = {"deleted", "inputs", "cond"}
 _up = _library = None
 

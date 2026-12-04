@@ -55,7 +55,7 @@ from pathlib import Path
 root = Path(sys.argv[1]).resolve()
 for sc in root.rglob("*.json"):
     a = sc.with_suffix("")
-    if a.suffix.lower() not in (".wav", ".mp3") or a.exists():
+    if a.suffix.lower() not in (".wav", ".mp3", ".flac") or a.exists():
         continue
     try:
         p = Path(json.loads(sc.read_text()).get("path") or "")

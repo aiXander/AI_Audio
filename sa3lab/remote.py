@@ -4,7 +4,7 @@ The studio stays exactly what it is (UI, gradio queue, Queue modal, sidecars, hi
 only the GPU work of a job moves. studio.py's mlx_call hook (the one cut point, see
 _install_stop_hooks) asks `target()`; on "beast" it calls `render(bound, seg, stopped)` here instead of
 running upstream's `run_generation` on the Mac's MLX thread, and gets the same `(audio (2, T)
-float32, timings)` back, so the peak guard, gen record, file name, mp3, sidecar and history that
+float32, timings)` back, so the peak guard, gen record, file name, encode, sidecar and history that
 follow are unchanged. The box runs the same render code (engine.py) in `sa3lab/beast/worker.py`.
 
 **The Render-on chip** (remote.js, next to Queue), a local / remote toggle: `GPU box` (green) while

@@ -17,7 +17,7 @@ The module docstrings are the manual; this is the map.
 | File | Role |
 |---|---|
 | `sa3lab/composer/compose.py` | project.json → layout (measure, align, fix, place) → mix → reference WAV + segments box; strength keys, conditioning curves, windows past 380 s, section renders, server-side job submission, splice export |
-| `sa3lab/composer/server.py` | every `/sa3/composer/*` route (list in its docstring), takes listing, promote, keep / trash a take, imports, project-shape conversion, plain mixdown export (`export_mix`: ref.wav, whole or the ruler selection, to a 320 kbps mp3 in `exports/`, no AI) |
+| `sa3lab/composer/server.py` | every `/sa3/composer/*` route (list in its docstring), takes listing, promote, keep / trash a take, imports, project-shape conversion, plain mixdown export (`export_mix`: ref.wav, whole or the ruler selection, to a 24-bit FLAC in `exports/`, no AI) |
 | `sa3lab/composer/vault.py` | the ⌘S deep copy: every outside file the saved project reads, APFS-cloned into `.vault/` on a background thread; read side `condsrc.vaulted` |
 | `sa3lab/composer/fit.py` | mismatch badges per piece / seam / overlap and the recommended fix chain ("Fit all") |
 | `sa3lab/composer/page/composer.js` | the editor (tracks, Rewrite lane, Conditioning lane, take lanes, inspectors, Fit panel) |
@@ -58,10 +58,10 @@ The code cites these section numbers as `spec N.N`.
   correlation .74–.86 and −3 to −10 dB above 16 kHz per pass, so it **compounds** over promote rounds).
   Two fixes. (1) Every inpaint render (studio included) gets the reference's own audio pasted over
   its kept frames before it is saved (`segments.paste_kept`, a 150 ms raised-cosine crossfade inside
-  each kept edge, `splice_weights`; marked `gen.segments.paste`). (2) The take file is still an MP3,
-  so a take used as a piece (promoted base, lifted clip) reads `compose.take_source`: the reference
+  each kept edge, `splice_weights`; marked `gen.segments.paste`). (2) A take file may be lossy (MP3
+  takes), so a take used as a piece (promoted base, lifted clip) reads `compose.take_source`: the reference
   it was rendered on, rebuilt recursively from its frozen job, spliced over its kept frames. A kept
-  stretch is then always the audio that first produced it, plus one MP3 encode, never more. It
+  stretch is then always the audio that first produced it, plus at most one encode, never more. It
   falls back to the raw take when the rebuilt reference's sha256 differs from the take's record
   (a source changed, or a take rendered on an older base), and for window takes. Promote also
   zeroes the master gain, which the base already carries (the limiter stays).
@@ -109,7 +109,7 @@ default between "sound" and "prompt" mode is for the 0g blind triplets to decide
 - **The master limiter does not survive SA3.** SAME-L's decode re-peaks ~1–2 dB above its input, so
   the studio limits every render again at −1 dBFS before saving (`studio._peak_guard`; raw peak in
   `gen.peak_guard`). Before 2026-11-07 renders were hard-clipped at 0 dBFS instead. Render settings →
-  File = WAV (`model.format`) saves takes as 16-bit WAV for mastering.
+  File (`model.format`): takes save as 24-bit FLAC (default), MP3 V0 or 16-bit WAV.
 - **SA3 only sees the mix.** Any generated or soft frame over an overlap regenerates every layer in it;
   per-layer inpaint would need stem separation. The upside is the **glue trick**: a soft region over an
   overlap asks SA3 to re-perform the stacked layers as one.

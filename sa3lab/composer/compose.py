@@ -11,7 +11,7 @@ pieces cut from renders → one reference WAV + a segments box → takes rendere
     {"name": "demo", "seeds": [1, 2, 3], "length": null, "bpm": null, "key": null, "lufs": null,
      "model": {"dit": "medium", "decoder": "same-l", "steps": 8, "cfg": 1.0,
                "seed": 42,    # page-only: Render settings → Seed; takes get seed, seed + 1, … (absent = random per take)
-               "format": "wav"},   # Render settings → File: takes saved as 16-bit WAV (absent = MP3 V0)
+               "format": "wav"},   # Render settings → File: "wav" (16-bit) or "mp3" (V0); absent = 24-bit FLAC
      "pieces": [{"id": <render id>, "src": [s0, s1], "at": t, "track": 0,
                  "align": true, "speed": 1.0, "mute": false, "solo": false, "fade": [0.01, 0.01],
                  "xfade": {"len": 0.5, "shape": "eq" | "lin"},   # the crossfade into this clip (below)
@@ -204,6 +204,19 @@ def decode(path: Path, t0: float = 0.0, dur: float | None = None, tempo_k: float
 def write_wav(path: Path, y: np.ndarray) -> None:
     mixdsp.pipe(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(SR), "-ac", "2", "-i", "-",   # ffmpeg, not a hand-written
                  "-c:a", "pcm_f32le", str(path)], np.ascontiguousarray(y.T).astype(np.float32).tobytes())   # header: ref_sha256 must not drift
+
+
+def write_flac(path: Path, y: np.ndarray) -> None:
+    """A finished file (take, splice, mixdown) as 24-bit FLAC. FLAC is integer PCM and clips at 0 dBFS,
+    so audio peaking over it first goes through the master limiter at −1 dBFS (the studio's peak guard)."""
+    if y.size and float(np.abs(y).max()) > 1.0:
+        y = mixdsp.apply_master(y, {"limit": True, "ceiling": -1.0})
+    mixdsp.pipe(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(SR), "-ac", "2", "-i", "-",
+                 "-c:a", "flac", "-sample_fmt", "s32", str(path)], np.ascontiguousarray(y.T).astype(np.float32).tobytes())
+
+
+FORMATS = {"wav": "Save to WAV", "mp3": "Save to MP3 (V0)"}   # project model.format → the studio's File format
+FLAC = "Save to FLAC"                                          # absent / anything else
 
 
 def read_wav(path: Path) -> np.ndarray:
@@ -1171,7 +1184,7 @@ def _rel(p: Path) -> str:
 # ── splice export (spec 4.1) ────────────────────────────────────────────────────────────────
 def splice(take: Path, ref: Path, keys: list, out: Path) -> Path:
     """The take with its kept frames (strength 0) replaced by the reference audio (`_splice`)."""
-    write_wav(out, _splice(decode(take), decode(ref), keys))
+    write_flac(out, _splice(decode(take), decode(ref), keys))
     return out
 
 
@@ -1208,7 +1221,7 @@ def take_source(path: Path) -> np.ndarray | None:
     clip lifted from a take) reads this instead of its own decode, so a kept stretch stays the
     audio that first produced it however many promote → inpaint rounds it survives: the rebuild
     recurses (a base that is itself a take is rebuilt the same way), and a kept stretch never gets
-    another SAME-L round trip + MP3 encode. Regenerated and soft frames are the take's own decode.
+    another SAME-L round trip + lossy encode. Regenerated and soft frames are the take's own decode.
     None when it doesn't apply (`_take_plan`) or the rebuilt reference's sha256 isn't the one the
     take recorded (a source render changed, or the take predates this: its reference was built
     from takes as decoded) — then the piece uses the take as decoded, as before."""
@@ -1272,7 +1285,7 @@ def generate_args(api_n: int, prompt: str, seconds: float, seed: int, model: dic
     steps = int(model.get("steps", 8))
     vals = [model.get("dit", "medium"), model.get("decoder", "same-l"), prompt, "", float(seconds), steps,
             str(seed), float(model.get("cfg", 1.0)), float(model.get("apg", 1.0)), 1.0, 0.92,
-            None, handle_file(ref), 0, 0, [], "Save to WAV" if model.get("format") == "wav" else "Save to MP3 (V0)"]
+            None, handle_file(ref), 0, 0, [], FORMATS.get(model.get("format"), FLAC)]
     vals += loras.to_slots(model.get("loras"), steps)
     vals += [outdir, json.dumps(box)]
     if len(vals) != api_n:
@@ -1528,16 +1541,14 @@ def submit_windows(proj: dict, b: dict, url: str, outdir: str | None, window: in
         y = y[:, :int(round(b["length"] * SR))]
         y = mixdsp.apply_master(y, {"limit": True, "ceiling": -1.0})   # crossfades can re-peak (studio OUT_CEILING_DB)
         stem = f"composer {proj['name']} {name} windows.{seed}.{hashlib.sha1(str(time.time()).encode()).hexdigest()[:8]}"
-        wav = out_dir / f"{stem}.wav"
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(SR), "-ac", "2", "-i", "-",
-                        "-c:a", "pcm_s16le", str(wav)], input=np.ascontiguousarray(y.T).astype(np.float32).tobytes(),
-                       check=True)
-        if model.get("format") == "wav":          # Render settings → File: WAV (lossless, ~10 MB/min)
-            take = wav
+        fmt = model.get("format")                 # Render settings → File (absent = FLAC)
+        take = out_dir / f"{stem}.{fmt if fmt in FORMATS else 'flac'}"
+        if fmt in FORMATS:
+            codec = ["-c:a", "pcm_s16le"] if fmt == "wav" else ["-q:a", "0"]
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(SR), "-ac", "2", "-i", "-",
+                            *codec, str(take)], input=np.ascontiguousarray(y.T).astype(np.float32).tobytes(), check=True)
         else:
-            take = out_dir / f"{stem}.mp3"
-            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(wav), "-q:a", "0", str(take)], check=True)
-            wav.unlink()
+            write_flac(take, y)
         condsrc.copy_bank(ps[0][0], take, box["cond"]["curves"])   # window 1 resolved every anchor
         import base64
         pcm = (np.clip(y, -1, 1) * 32767).astype(np.int16).T

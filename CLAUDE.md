@@ -58,7 +58,7 @@ A playground for exploring open AI audio models and how they can be **tweaked, h
 
 ## Load-bearing rules
 
-1. Generated audio goes to `outputs/` with a descriptive filename (model + what the experiment was, e.g. `sa3_styletransfer_jazz-to-techno_s0.6.wav`), so Xander can tell renders apart without opening them.
+1. Generated audio goes to `outputs/` with a descriptive filename (model + what the experiment was, e.g. `sa3_styletransfer_jazz-to-techno_s0.6.flac`), so Xander can tell renders apart without opening them. Saved audio is 24-bit FLAC by default; FLAC is integer PCM and clips above 0 dBFS, so limit float audio first (`compose.write_flac` does). Float WAV stays for intermediates and the GPU-box transit.
 2. When an experiment works or fails interestingly, record the settings that produced it (prompt, seed, strength, checkpoint) in the research doc's Log — a sound you can't reproduce is lost.
 3. Inference on the Mac (MLX) where possible; training and CUDA-only work on the GPU box; Modal only when neither works.
 4. Quick functional tests of any render path (does it render, where does the file land, is the sidecar right) use **6 s** clips: Length 6 in the studio, `overrides={"Length": 6.0}` in `sa3lab/anarchy/headless.py`. Never the 120 s default: it costs a minute of GPU per check and competes with Xander's own renders. Long durations are for real listening batches only.

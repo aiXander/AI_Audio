@@ -5,7 +5,7 @@
 """Build the blind listening folder for the SA3 quality bench.
 
 Reads outputs/sa3_bench_quality/manifest.json and writes outputs/sa3_bench_quality/listen/:
-  <clip>.wav   loudness-matched copy (-18 LUFS, peak capped at -1 dBFS), random clip name;
+  <clip>.flac  loudness-matched copy (-18 LUFS, peak capped at -1 dBFS), random clip name;
                120 s renders become their 30-60 s excerpt so length doesn't give them away
   <clip>.json  sidecar: group (prompt id), prompt text, random order within the group
   blind_key.json  clip -> config / decoder / source file (served only on Reveal)
@@ -81,10 +81,10 @@ def main():
             x = x[int(r["excerpt"][0] * SR): int(r["excerpt"][1] * SR)]
         gain = 10 ** ((TARGET_LUFS - meter.integrated_loudness(x)) / 20)
         gain = min(gain, PEAK_CAP / (np.abs(x).max() + 1e-12))
-        sf.write(DST / f"{clip}.wav", x * gain, SR, subtype="PCM_24")
+        sf.write(DST / f"{clip}.flac", x * gain, SR, subtype="PCM_24")
         key[clip]["gain_dB"] = round(20 * np.log10(gain), 2)
         (DST / f"{clip}.json").write_text(json.dumps(dict(
-            audio=f"{clip}.wav", group=r["prompt"], prompt=prompts[r["prompt"]]["text"],
+            audio=f"{clip}.flac", group=r["prompt"], prompt=prompts[r["prompt"]]["text"],
             group_order=group_order[r["prompt"]], order=key[clip]["order"])))
     key_path.write_text(json.dumps(key, indent=1))
     print(f"{len(key)} clips in {DST} ({new} new)")

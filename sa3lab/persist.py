@@ -22,7 +22,8 @@ from pathlib import Path
 
 import numpy as np
 
-AUDIO_EXT = {".mp3", ".wav"}
+AUDIO_EXT = {".flac", ".mp3", ".wav"}   # what every studio reader lists (library, outdir, composer import it)
+MIME = {".flac": "audio/flac", ".mp3": "audio/mpeg", ".wav": "audio/wav"}
 _seen: set[str] = set()
 
 
@@ -84,7 +85,7 @@ def _from_filename(path: Path, out_dir: Path, up, spec_fn) -> dict:
         "cfg": cfg,
         "smx": smx,
         "path": str(out_dir / path.name),
-        "mime": "audio/mpeg" if path.suffix == ".mp3" else "audio/wav",
+        "mime": MIME.get(path.suffix.lower(), "audio/wav"),
         "name": path.name,
         "size_mb": st.st_size / 1e6,
         "mode": "",

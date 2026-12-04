@@ -41,7 +41,7 @@ page reload; these routes need `make start`.
                                               {id}: a piece source that never enters the starred library
     GET  /sa3/composer/imports?name=        → [{id, seconds, name}]
     POST /sa3/composer/export {name, take}  → splice export (compose.splice) → {url}
-    POST /sa3/composer/mixdown {name, section?} → the timeline's plain mix (ref.wav, no AI) → MP3 in exports/ → {url}
+    POST /sa3/composer/mixdown {name, section?} → the timeline's plain mix (ref.wav, no AI) → FLAC in exports/ → {url}
     GET  /sa3/composer/file?name=&path=     → a file in the project folder (exports)
     GET  /sa3/page/library                  → the Library page (sa3lab/composer/page/library.*)
     GET  /sa3/app                           → the tab host (sa3lab/ui/app.html: Studio · Library ·
@@ -107,16 +107,17 @@ PAGE = HERE / "page"
 OUTPUTS = (SA3LAB.parent / "outputs").resolve()
 ROOT = OUTPUTS / "composer"
 STARRED = OUTPUTS / "starred"
-AUDIO_EXT = {".mp3", ".wav"}
 MAX_SECTION = 380.0                  # a section renders in one SA3 pass (compose.MAX_LEN)
-TYPES = {".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".svg": "image/svg+xml",
-         ".json": "application/json", ".wav": "audio/wav", ".mp3": "audio/mpeg"}
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 for _p in (str(HERE), str(SA3LAB)):                  # compose.py imports as `compose`, like its CLI
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
 import condsrc  # noqa: E402  (what a render was conditioned on)
+from persist import AUDIO_EXT, MIME  # noqa: E402
+
+TYPES = {".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".svg": "image/svg+xml",
+         ".json": "application/json", **MIME}
 
 _locks: dict[str, threading.Lock] = {}
 _jobs: dict[str, list[dict]] = {}   # project → its render batches this session, oldest first
@@ -667,7 +668,7 @@ def ab_audio(name: str, pi: int, fixed: bool) -> Path:
 
 def add_import(name: str, filename: str, data: bytes) -> dict:
     """Copy an uploaded file into imports/ (gitignored outputs/: copyrighted material stays on
-    this machine) as a 44.1 kHz stereo WAV, with a sidecar carrying its dadaspec, so every
+    this machine) as a 44.1 kHz stereo 16-bit FLAC, with a sidecar carrying its dadaspec, so every
     /sa3/* route (audio, spec, label, highlights) addresses it by render id."""
     import base64
     import subprocess
@@ -678,16 +679,16 @@ def add_import(name: str, filename: str, data: bytes) -> dict:
     d = _dir(name) / "imports"
     d.mkdir(parents=True, exist_ok=True)
     stem = re.sub(r"[^A-Za-z0-9._ -]+", "_", Path(filename).stem)[:80] or "import"
-    out = d / f"{stem}.wav"
+    out = d / f"{stem}.flac"
     k = 1
     while out.exists():
-        out = d / f"{stem}.{k}.wav"
+        out = d / f"{stem}.{k}.flac"
         k += 1
     with tempfile.NamedTemporaryFile(suffix=Path(filename).suffix or ".bin") as f:
         f.write(data)
         f.flush()
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", f.name, "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le",
-                        str(out)], check=True)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", f.name, "-ac", "2", "-ar", "44100", "-c:a", "flac",
+                        "-sample_fmt", "s16", str(out)], check=True)
     raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(out), "-f", "s16le", "-ac", "2", "-ar", "44100", "-"],
                          capture_output=True, check=True).stdout
     pcm = np.frombuffer(raw, np.int16).reshape(-1, 2)
@@ -702,7 +703,7 @@ def imports(name: str) -> list[dict]:
     import library
     d = _dir(name) / "imports"
     out = []
-    for p in sorted(d.glob("*.wav")) if d.is_dir() else []:
+    for p in sorted(f for f in d.iterdir() if f.suffix.lower() in AUDIO_EXT) if d.is_dir() else []:   # older imports are .wav
         sc = _read(p.with_name(p.name + ".json"), {}) or {}
         im = sc.get("import") or {}
         out.append({"id": library.render_id(p), "seconds": im.get("seconds"), "name": im.get("from") or p.name})
@@ -711,7 +712,7 @@ def imports(name: str) -> list[dict]:
 
 def export_splice(name: str, take_id: str) -> dict:
     """Splice export of a take: rebuild its frozen job's reference, check its sha256 against the
-    take's lineage, then compose.splice into exports/<take>.splice.wav."""
+    take's lineage, then compose.splice into exports/<take>.splice.flac."""
     import compose
     import library
     p = library.resolve_id(take_id)
@@ -732,7 +733,7 @@ def export_splice(name: str, take_id: str) -> dict:
         return {"error": "the rebuilt reference differs from the one this take was rendered on "
                          "(a source render changed?): splice would paste the wrong audio"}
     keys = (g.get("segments") or {}).get("strength") or b["keys"]
-    out = _dir(name) / "exports" / (p.stem + ".splice.wav")
+    out = _dir(name) / "exports" / (p.stem + ".splice.flac")
     out.parent.mkdir(parents=True, exist_ok=True)
     ref = b["ref"]
     if comp.get("section"):                            # a section take: splice against that stretch of the reference
@@ -749,10 +750,9 @@ def export_splice(name: str, take_id: str) -> dict:
 
 def export_mix(name: str, section: list | None = None) -> dict:
     """Plain mixdown, no AI: the project's reference (every piece through its strip, summed, master
-    gain + limiter: exactly what `build` writes as ref.wav and the live monitor plays) encoded to a
-    320 kbps MP3 in exports/, the whole timeline or just `section` [t0, t1] (clamped to it). The
+    gain + limiter: exactly what `build` writes as ref.wav and the live monitor plays) as a
+    24-bit FLAC in exports/, the whole timeline or just `section` [t0, t1] (clamped to it). The
     ref.wav is reused when it is newer than project.json, else the project is rebuilt first."""
-    import subprocess
     import time
     import compose
     d = _dir(name)
@@ -773,12 +773,12 @@ def export_mix(name: str, section: list | None = None) -> dict:
             if z - a < 0.05:
                 return {"error": "the selected section lies past the end of the timeline"}
         tag = f"_{a:.1f}-{z:.1f}s" if section else ""
-        out = d / "exports" / f"{name}_mixdown{tag}_{time.strftime('%Y%m%d-%H%M%S')}.mp3"
+        out = d / "exports" / f"{name}_mixdown{tag}_{time.strftime('%Y%m%d-%H%M%S')}.flac"
         out.parent.mkdir(parents=True, exist_ok=True)
-        r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{a:.4f}", "-to", f"{z:.4f}", "-i", str(ref),
-                            "-c:a", "libmp3lame", "-b:a", "320k", str(out)], capture_output=True, text=True)
-    if r.returncode:
-        return {"error": "ffmpeg: " + (r.stderr.strip().splitlines() or ["failed"])[-1]}
+        try:
+            compose.write_flac(out, compose.decode(ref, a, z - a))
+        except Exception as e:
+            return {"error": f"export failed: {e}"}
     return {"ok": True, "path": f"exports/{out.name}", "seconds": round(z - a, 2),
             "url": f"/sa3/composer/file?name={name}&path=exports/{out.name}"}
 

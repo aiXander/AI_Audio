@@ -75,7 +75,8 @@ from pathlib import Path
 from fastapi import Request  # module level: route annotations are resolved from globals
 from fastapi.responses import FileResponse, JSONResponse, Response
 
-AUDIO_EXT = {".mp3", ".wav"}
+from persist import AUDIO_EXT
+
 _lock = threading.Lock()
 OUT_DIR: Path | None = None        # set by init()
 _up = None                         # upstream sa3_gradio module

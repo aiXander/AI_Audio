@@ -40,7 +40,7 @@ hash_of() { python3 -c 'import json,sys; print(json.load(sys.stdin).get("code_ha
 
 # code dirs: exactly the file set sa3lab/beast/codehash.py hashes (keep EXCLUDE in step)
 CODE_EXCL=(--exclude .venv/ --exclude __pycache__/ --exclude output/ --exclude node_modules/ --exclude .git/
-           --exclude 'models/mlx/' --exclude loras/ --exclude '*.wav' --exclude '*.mp3' --exclude '*.pyc' --exclude .DS_Store)
+           --exclude 'models/mlx/' --exclude loras/ --exclude '*.wav' --exclude '*.mp3' --exclude '*.flac' --exclude '*.pyc' --exclude .DS_Store)
 
 deploy() {
   [ -n "$BEAST_SSH" ] || { say "beast: no GPU box set (BEAST_SSH in .env): nothing to deploy"; return 0; }

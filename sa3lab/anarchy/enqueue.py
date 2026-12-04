@@ -108,7 +108,7 @@ def main() -> None:
         vals = ["medium", "same-l", j["prompt"], j.get("neg", ""), float(j.get("seconds", 60)),
                 j.get("steps", 8), "" if j.get("seed") is None else str(j["seed"]),
                 float(j.get("cfg", 1.0)), float(j.get("apg", 1.0)), 1.0, 0.92, None, None, 0, 0,
-                [], "Save to MP3 (V0)"]
+                [], "Save to FLAC"]
         steps = int(j.get("steps", 8))
         slots = [[None, x["path"], float(x.get("strength", 1.0)), 1, steps] for x in j.get("loras") or []]
         vals += sum(slots + [[None, "", 1.0, 1, 8]] * (3 - len(slots)), [])   # empty slots = no LoRA

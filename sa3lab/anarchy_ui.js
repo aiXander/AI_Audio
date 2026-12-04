@@ -383,7 +383,7 @@
   const LATENT_RE = /^anarchy[:\s]/i;
   function summary(t) {
     const full = t.replace(/^anarchy:?\s*/i, "");
-    if (full.startsWith("@")) return "saved latent · " + full.slice(1).split("/").pop().replace(/\.mp3\.cond\.npz$|\.wav\.cond\.npz$|\.cond\.npz$/, "");
+    if (full.startsWith("@")) return "saved latent · " + full.slice(1).split("/").pop().replace(/\.(mp3|wav|flac)\.cond\.npz$|\.cond\.npz$/, "");
     const bar = full.indexOf("|"), body = bar < 0 ? full : full.slice(0, bar).trim();
     const parts = [];
     for (const tok of body.split(/\s+/)) {

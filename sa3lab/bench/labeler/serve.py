@@ -73,7 +73,7 @@ class Handler(SimpleHTTPRequestHandler):
                             "auto": read_json(FOLDER / "autoscores.json", {})})
         elif path.endswith(".json"):  # keep the key off the plain file route
             self.send_json({"error": "not found"}, 404)
-        elif path.endswith(".wav") and (FOLDER / path.lstrip("/")).is_file():
+        elif path.endswith((".wav", ".flac")) and (FOLDER / path.lstrip("/")).is_file():
             self.send_audio(FOLDER / path.lstrip("/"))
         else:
             super().do_GET()
@@ -91,7 +91,7 @@ class Handler(SimpleHTTPRequestHandler):
                 start = size - int(b)
             end, status = min(end, size - 1), 206
         self.send_response(status)
-        self.send_header("Content-Type", "audio/wav")
+        self.send_header("Content-Type", "audio/flac" if f.suffix == ".flac" else "audio/wav")
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(end - start + 1))
         if status == 206:

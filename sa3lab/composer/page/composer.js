@@ -1715,7 +1715,7 @@ function paint() {
   $("dit").value = (p.model && p.model.dit) || "medium";
   $("steps").value = (p.model && p.model.steps) || 8;
   $("cfg").value = (p.model && p.model.cfg) ?? 1;
-  $("fmt").value = (p.model && p.model.format) === "wav" ? "wav" : "mp3";
+  $("fmt").value = ["wav", "mp3"].includes(p.model && p.model.format) ? p.model.format : "flac";
   if (document.activeElement !== $("seed")) $("seed").value = Number.isInteger(p.model && p.model.seed) ? p.model.seed : "";
   const lo = (p.model && p.model.loras) || [], ls = loraStack();
   if (JSON.stringify(lo) !== JSON.stringify(ls.value)) ls.set(lo);
@@ -1733,8 +1733,8 @@ function paint() {
     : `render ${takes} of the whole timeline in the studio's queue (each lands as a lane under the tracks; Render settings sets how many). Drag on the ruler to render only a section`;
   $("mixdown").disabled = !L;
   $("mixdown").title = S.range
-    ? `export the section ${fmt(S.range[0])} – ${fmt(Math.min(S.range[1], L))} exactly as it plays (the mix + master, no AI) to an mp3 in outputs/composer/${S.name}/exports/`
-    : `export the whole timeline exactly as it plays (the mix + master, no AI) to an mp3 in outputs/composer/${S.name}/exports/. Drag on the ruler to export only a section`;
+    ? `export the section ${fmt(S.range[0])} – ${fmt(Math.min(S.range[1], L))} exactly as it plays (the mix + master, no AI) to a FLAC in outputs/composer/${S.name}/exports/`
+    : `export the whole timeline exactly as it plays (the mix + master, no AI) to a FLAC in outputs/composer/${S.name}/exports/. Drag on the ruler to export only a section`;
   status();
   saveChip();
   inspector();
@@ -2297,12 +2297,12 @@ async function exportSplice(t) {
     toast(`Splice export written to outputs/composer/${S.name}/${r.path}`);
   } catch (e) { toast("Splice: " + e.message, { error: true }); }
 }
-// Plain mixdown (no AI): the server encodes the built reference (what the monitor plays) to mp3
+// Plain mixdown (no AI): the server encodes the built reference (what the monitor plays) to FLAC
 async function exportMix() {
   const b = $("mixdown");
   try {
     b.disabled = true;
-    toast("Exporting mp3…");
+    toast("Exporting FLAC…");
     clearTimeout(saveT);
     await saveNow();                           // the server encodes the ref.wav built from project.json on disk
     if (S.error) return toast("Fix the build error first: " + S.error, { error: true });
@@ -2675,9 +2675,9 @@ $("seed").onchange = () => edit((p) => {     // empty = random every render (no 
   p.model = m;
 });
 $("cfg").onchange = () => edit((p) => { p.model = { ...(p.model || {}), cfg: Math.max(0, Math.min(10, +$("cfg").value || 0)) }; });
-$("fmt").onchange = () => edit((p) => {     // takes' file type → compose.generate_args (mp3 = no key)
+$("fmt").onchange = () => edit((p) => {     // takes' file type → compose.generate_args (flac = no key)
   const m = { ...(p.model || {}) };
-  if ($("fmt").value === "wav") m.format = "wav"; else delete m.format;
+  if ($("fmt").value === "flac") delete m.format; else m.format = $("fmt").value;
   p.model = m;
 });
 $("steps").onchange = () => edit((p) => { p.model = { ...(p.model || {}), steps: Math.max(4, Math.min(16, +$("steps").value || 8)) }; });

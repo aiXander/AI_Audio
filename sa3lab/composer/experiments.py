@@ -39,6 +39,7 @@ ROOT = compose.OUTPUTS / "composer-exp"
 PY = compose.AI_AUDIO / "stable-audio-3" / "optimized" / "mlx" / ".venv" / "bin" / "python"
 SEEDS = [11, 22]
 MODEL = {"dit": "medium", "decoder": "same-l", "steps": 8, "cfg": 1.0}
+AUDIO = (".flac", ".mp3", ".wav")      # take / render suffixes this harness reads
 
 
 def starred() -> list[dict]:
@@ -245,7 +246,7 @@ def run_0e(url: str) -> None:
         pr = re.sub(r"(?i)\bbpm\s*[:=]?\s*\d{2,3}(?:\.\d+)?", f"BPM: {nb}", pr)
         plain_jobs([("regen", {"prompt": pr, "seconds": float(g["seconds"]), "seed": int(g["seed"])})], url,
                    str(regen.relative_to(compose.OUTPUTS)))
-    rp = next(iter(sorted(regen.glob("*.mp3"))), None)
+    rp = next(iter(sorted(p for p in regen.glob("*") if p.suffix in AUDIO)), None)
     if rp:
         compose.write_wav(d / "regenerate.wav", compose.decode(rp, s0 / k, (s1 - s0) / k))
     # 3. latent stretch (SAME-L only, standalone)
@@ -296,7 +297,7 @@ def listen(exp: str) -> None:
         for n in ("rubberband", "regenerate", "latent"):
             if (root / f"{n}.wav").is_file():
                 files.append({"file": f"{n}.wav", "prompt": "0e tempo", "config": n, "decoder": "same-l", "label": LABEL[n]})
-        for t in sorted((root / "latent-fixup" / "takes").glob("*.mp3")):
+        for t in sorted(p for p in (root / "latent-fixup" / "takes").glob("*") if p.suffix in AUDIO):
             files.append({"file": str(t.relative_to(root)), "prompt": "0e tempo", "config": "latent-fixup", "decoder": "same-l", "label": LABEL["latent-fixup"]})
     for gname, cases in GROUPS.get(exp, []):
         seeds = sorted({json.loads(sc.read_text())["gen"]["seed"] for c in cases for sc in (root / c / "takes").glob("*.json")} if (root / cases[0]).is_dir() else set())

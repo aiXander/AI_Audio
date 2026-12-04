@@ -327,7 +327,7 @@ def _install_stop_hooks():
     + measured timings land in `_tl.gen` on the handler thread (_wire_handlers attaches them to
     the new entry), and the job renders either here (the MLX owner thread) or on the RTX 3090
     box (remote.py, when the Render-on chip says Beast). Everything after it (peak guard, gen
-    record, file name, mp3, sidecar, history) is the same for both. The checks *inside* a render
+    record, file name, encode, sidecar, history) is the same for both. The checks *inside* a render
     (sampler steps, decoder chunks, encoder / DiT loads) are engine.py's."""
     orig_call = up.mlx_call
     gen_sig = inspect.signature(up.run_generation)

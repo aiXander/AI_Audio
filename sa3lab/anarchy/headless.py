@@ -1,7 +1,7 @@
 """Run the SA3 studio headlessly and render a list of jobs into any folder, studio format.
 
 Format fidelity is the point: renders must be indistinguishable from studio renders
-(audio named `prompt.seed.uid8.mp3`, `<audio>.json` sidecar with upstream's entry fields +
+(audio named `prompt.seed.uid8.flac`, `<audio>.json` sidecar with upstream's entry fields +
 library.py's `gen` regen block + `analysis` tempo block), so every tool reading
 `outputs/sa3-gradio/` reads these too. Rather than re-implementing that format, `run()`:
 
