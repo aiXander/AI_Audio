@@ -1,0 +1,11 @@
+# The original in front, two SA3 variations of it on the left and right speakers
+# (spatial/variations.py, outputs/spatial/variations/jungle/), no effects.
+# Pass the original track on the command line.
+
+layout = "layout.toml"
+
+[speakers.SoundLink]                       # back left: noise 0.65 (same arrangement, rewritten drums/timbres)
+source = "../../../outputs/spatial/variations/jungle/jungle_a2a_n0.65_s1.mp3"
+
+[speakers.Boom3]                           # back right: noise 0.80 (a new track on the same skeleton)
+source = "../../../outputs/spatial/variations/jungle/jungle_a2a_n0.80_s1.mp3"

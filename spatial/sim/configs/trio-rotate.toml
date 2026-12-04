@@ -1,0 +1,11 @@
+# trio.toml, with the three clips slowly turning around the listener:
+# one full turn every 8 seconds, clockwise (front → right → back → left).
+
+layout = "layout.toml"
+rotation_seconds = 8
+
+[speakers.SoundLink]
+source = "../../../outputs/spatial/variations/jungle/jungle_a2a_n0.65_s1.mp3"
+
+[speakers.Boom3]
+source = "../../../outputs/spatial/variations/jungle/jungle_a2a_n0.80_s1.mp3"

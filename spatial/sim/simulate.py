@@ -47,6 +47,11 @@ sidecar, `analysis.beatgrid`, unless the config sets `bpm` / `beat_offset`):
            a step sequencer on the level ('x' on, '.' off); complementary
            patterns on two speakers bounce the beat between them.
 
+Top-level `rotation_seconds` turns the whole scene around the listener: every
+speaker's version travels the speaker ring, panned between neighbouring speakers
+(so the real speakers can play it), one turn per that many seconds; negative =
+counter-clockwise. The reference render stays static.
+
 Top-level `level_match` (default true) sets every speaker's version to the same
 loudness after its effects, so an effect changes the colour, not the balance
 (set false when the balance is the point, as in a bass split).
@@ -272,6 +277,27 @@ def speaker_version(x: np.ndarray, sr: int, spk: dict, clock: dict, level_match:
     return np.pad(y, (lag, 0))[: y.shape[0]]
 
 
+def rotate(versions: list[np.ndarray], speakers: list[dict], sr: int, seconds: float) -> list[np.ndarray]:
+    """Turn the whole scene: each version starts at its own speaker and travels around the
+    ring, one turn per `seconds` (negative = counter-clockwise), panned between the two
+    speakers it sits between (constant power). Returns what each speaker now plays."""
+    az = np.array([s.get("azimuth", 0.0) for s in speakers], float) % 360
+    order = np.argsort(az)
+    ring = np.append(az[order], az[order][0] + 360)
+    n = max(v.shape[0] for v in versions)
+    turn = 360 * np.arange(n) / sr / seconds
+    feeds = np.zeros((len(speakers), n), np.float32)
+    for v, a0 in zip(versions, az):
+        theta = (a0 + turn[: v.shape[0]]) % 360
+        theta = np.where(theta < ring[0], theta + 360, theta)
+        k = np.searchsorted(ring, theta, side="right") - 1   # index of the speaker it just passed
+        f = (theta - ring[k]) / (ring[k + 1] - ring[k])
+        a, b = order[k % len(order)], order[(k + 1) % len(order)]
+        np.add.at(feeds, (a, np.arange(v.shape[0])), v * np.cos(f * np.pi / 2))
+        np.add.at(feeds, (b, np.arange(v.shape[0])), v * np.sin(f * np.pi / 2))
+    return list(feeds)
+
+
 def diffuse_tail(y: np.ndarray, sr: int, room: dict) -> np.ndarray:
     """Late reverb, decorrelated between ears; starts after the early reflections."""
     level = float(room.get("tail", 0.15))
@@ -367,6 +393,8 @@ def main() -> None:
     tag = f"sim_{out.name}"
 
     versions = [speaker_version(x, sr, s, clock, level_match) for x, s in zip(sources, speakers)]
+    if cfg.get("rotation_seconds"):
+        versions = rotate(versions, speakers, sr, float(cfg["rotation_seconds"]))
     sf.write(out / f"{tag}_binaural.flac",
              loudness_match(trim_silence(render(versions, responses, sr, room), sr), sr).T, sr, subtype="PCM_24")
 
