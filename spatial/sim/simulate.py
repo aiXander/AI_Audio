@@ -13,11 +13,11 @@ shoebox room and renders what your two ears would hear:
              `room.tail` level
 
 Outputs in ../../outputs/spatial/sim/<config>__<track>/ (or --out), named sim_<folder>_*:
-  *_binaural.wav    the simulation: listen on headphones
-  *_reference.wav   same speakers and room, every speaker playing the plain
+  *_binaural.flac    the simulation: listen on headphones
+  *_reference.flac   same speakers and room, every speaker playing the plain
                     source (no effects): tells you whether the effects or just
                     the space make it interesting
-  *_speakers.wav    the processed versions dry, two channels per speaker
+  *_speakers.flac    the processed versions dry, two channels per speaker
                     (1-2, 3-4, …), ready to route to the real speakers later
   config.toml, context.md
 
@@ -367,21 +367,21 @@ def main() -> None:
     tag = f"sim_{out.name}"
 
     versions = [speaker_version(x, sr, s, clock, level_match) for x, s in zip(sources, speakers)]
-    sf.write(out / f"{tag}_binaural.wav",
-             loudness_match(trim_silence(render(versions, responses, sr, room), sr), sr).T, sr)
+    sf.write(out / f"{tag}_binaural.flac",
+             loudness_match(trim_silence(render(versions, responses, sr, room), sr), sr).T, sr, subtype="PCM_24")
 
     n = max(v.shape[0] for v in versions)
     dry = np.zeros((2 * len(versions), n), np.float32)
     for i, v in enumerate(versions):
         dry[2 * i: 2 * i + 2, : v.shape[0]] = v
     peak = float(np.abs(dry).max())
-    sf.write(out / f"{tag}_speakers.wav", (dry * (0.98 / peak if peak > 0.98 else 1)).T, sr)
+    sf.write(out / f"{tag}_speakers.flac", (dry * (0.98 / peak if peak > 0.98 else 1)).T, sr, subtype="PCM_24")
 
     if not args.no_reference:
         plain = [speaker_version(x, sr, {**s, "effects": []}, clock, level_match)
                  for x, s in zip(sources, speakers)]
-        sf.write(out / f"{tag}_reference.wav",
-                 loudness_match(trim_silence(render(plain, responses, sr, room), sr), sr).T, sr)
+        sf.write(out / f"{tag}_reference.flac",
+                 loudness_match(trim_silence(render(plain, responses, sr, room), sr), sr).T, sr, subtype="PCM_24")
 
     shutil.copy(cfg_path, out / "config.toml")
     if "layout" in cfg:
