@@ -1,0 +1,53 @@
+# spatial — one track, three Bluetooth speakers, a soundscape in the room
+
+## Mission
+
+Turn a single audio track into a **spatial soundscape on ordinary Bluetooth speakers**: render several versions of the track (stems, filtered or reverbed copies, SA3 variations), send each version to a different speaker placed around the listener, and keep the speakers in sync by measuring them with the Mac's microphone. The end goal is a tool Xander can **DJ live** with: effects and routing per speaker, played as an instrument. It serves the repo's north star (an hour of original music performed live, see [../CLAUDE.md](../CLAUDE.md)) by adding the room as a dimension of the performance.
+
+Nothing is built. The idea, the research behind it and the design are in [docs/TODO/00-idea-and-research.md](docs/TODO/00-idea-and-research.md).
+
+**His speakers:** UE Hyperboom (Bluetooth, 3.5 mm aux, optical in; the only one with real bass), Bose SoundLink Mini II (Bluetooth, 3.5 mm aux), UE Boom 3 (Bluetooth only). The operating centre is the M2 MacBook.
+
+## Blast radius
+
+- **Free without asking:** everything local: code, measurement runs, playing test signals through the speakers, renders into `../outputs/spatial/`.
+- **Ask first:** buying hardware (an audio interface, cables); installing a system audio driver or virtual device (BlackHole and the like); anything the parent [../CLAUDE.md](../CLAUDE.md) lists (model downloads over ~1 GB, paid compute).
+- **Never restart or touch the studio** (`sa3lab`, port 7860): it is Xander's live workspace. This project runs beside it.
+- Git here is public: no audio, no recordings of the room, no secrets.
+
+## Documentation map
+
+The specs in `docs/TODO/` are **numbered in build order, and each one gates the next**: its result decides whether and how the next is built. Read 00 first, then the lowest-numbered spec that is not done.
+
+| Where | Open when |
+|---|---|
+| [docs/TODO/00-idea-and-research.md](docs/TODO/00-idea-and-research.md) | starting any work here: the idea, what research found, the design, the bottlenecks, the decisions still open |
+| [docs/TODO/01-manual-test.md](docs/TODO/01-manual-test.md) | step 1: Xander's no-code listening test with macOS's aggregate device and a DAW |
+| [docs/TODO/02-latency-measurement.md](docs/TODO/02-latency-measurement.md) | step 2: the Python script that measures each speaker's latency over half an hour |
+| [docs/TODO/03-engine.md](docs/TODO/03-engine.md) | step 3: the realtime engine (calibration, lookahead, per-speaker effects, the DJ controls) |
+
+## Standing debugging priors
+
+- **A sudden echo or flam between speakers** → a Bluetooth dropout made one speaker rebuffer and its latency changed. Re-measure before suspecting the code.
+- **A speaker sounds like a phone call** → macOS switched it to the hands-free profile because something opened its microphone. Record only from the MacBook's built-in mic.
+- **Stutter on all three** → the 2.4 GHz radio is saturated. Check the Mac's Wi-Fi is on 5 GHz and the speakers are close.
+
+## Repo layout
+
+Only `docs/` exists. Planned: `measure/` (step 2, Python, `uv`) and the engine (step 3; its language and whether it lives here or in WZRD is an open decision in the spec).
+
+## Load-bearing rules
+
+1. **Sync target is ±5 ms at the listening position, not sample accuracy.** Sound travels 34 cm per millisecond, so head movement outweighs anything tighter, and each speaker plays different content. Don't spend complexity below that bar.
+2. **Bluetooth latency (150–350 ms per speaker) cannot be removed, only compensated.** Because the source is a file, each speaker's stream is sent early by its measured latency (lookahead). Live control changes on a Bluetooth speaker still arrive late; a design that needs instant response uses a wired speaker.
+3. **Measure before building.** No engine work until step 2's numbers exist: they decide whether one calibration per session is enough.
+4. Measurement results go to `../outputs/spatial/<run>/` with a `context.md` (parent rule 6).
+
+## Definition of done
+
+- The spec you worked from is drained per the `doc-pass` skill, and its gate result (what was measured or heard, and what it decides for the next step) is written at the top of the next spec.
+- A new folder or doc has its row above; the parent map's `spatial/` row still describes the project.
+
+## Commands
+
+None yet. Python work uses `uv`.
