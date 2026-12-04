@@ -8,6 +8,9 @@
 2. **Acceptance items only the Mac can run:** an `anarchy:` *fit* spec render (the fits live only on the Mac; `make start` deploys them), Extend from the UI, Skip with jobs waiting in the real gradio queue, the chip in the page, and Generate-click-to-history wall time of a 120 s render over the home network.
 3. **Upstream LoRA un-merge drifts the cached DiT** (`_reconcile_lora` in `stable-audio-3/optimized/mlx/scripts/sa3_gradio.py`): after one LoRA job, a plain render of the same seed differs slightly (max |Δ| 0.013, corr 0.999996), on the Mac and the box alike. A fix would keep the base weights of LoRA'd modules and restore them on clear.
 
+4. **Transfer dominates render time** (measured 2026-12-04, eight 150 s a2a renders: ~6 s inference, ~18 s `net_ms`; see the float32 trap in the reference). *Proposal:* send the result scaled by ¼ (12 dB headroom) as 24-bit FLAC, or as float16, and undo the scale on the Mac: 3–4× less to move, still no clipping. Touches `remote.py` + `beast/worker.py`; needs `make start`.
+5. **Archive sync from a headless process failed** with `Permission denied (publickey)` (`spatial/variations.py` run from an agent shell, 2026-12-04); renders were unaffected. Check whether the studio's own sync works and which ssh key/agent it relies on.
+
 ## Shipped
 
 Phase 0 speed and parity numbers are logged in the research Claude Doc (Log, 2026-11-11).

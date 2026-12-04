@@ -2,7 +2,13 @@
 
 **Who:** Xander, by hand. An agent can prepare the audio files (the three versions) but cannot do the listening.
 **Gate:** is three-versions-on-three-speakers exciting enough to build software for, and do three Bluetooth streams from one Mac work at all?
-**Headphones first:** `sim/` renders each test of step 6 binaurally (configs `effects`, `stems`, `bass-split`), so the "exciting or gimmick" half can be judged before the speakers are set up; the hardware half (three streams, drift) still needs this test or spec 02.
+**Headphones first:** `sim/` renders each test of step 6 binaurally, so the "exciting or gimmick" half can be judged before the speakers are set up; the hardware half (three streams, drift) still needs this test or spec 02.
+
+**Headphone results so far (2026-12-04, one track: the starred jungle render; folders in `outputs/spatial/sim/`, each with a context.md):**
+- Xander: "pretty interesting", "very nice work". Strongest so far: the original in front with SA3 variations of it on the side speakers (`trio`, `trio-rotate`, `halo`, `halo-bloom` configs). Variations from `../variations.py` at noise 0.65–0.80: different enough to tell apart, still beat-aligned.
+- Bass split sounds like the reference on headphones: bass barely localizes. That test only means something on the real Hyperboom.
+- Plain effect copies (dry / low-pass / reverb) pulled the image to the loudest speaker until each speaker's version was loudness-matched (`level_match`, now the default).
+- Not yet tried: stems (no separator installed), the `orbit` / `scatter` tempo effects judged by ear.
 
 ## What the terms mean
 

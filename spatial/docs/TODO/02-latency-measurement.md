@@ -1,5 +1,7 @@
 # 02 — Measure each speaker's latency over a session
 
+**Spec 01's headphone half (2026-12-04):** promising: SA3 variations around the original sound interesting on the binaural simulation; details at the top of [01](01-manual-test.md). The hardware half (three Bluetooth streams from one Mac) is still untested.
+
 **Depends on:** spec 01 said the idea is worth building (or spec 01's aggregate device failed and this script stands in for it).
 **Gate:** does each speaker's latency stay within ±5 ms across half an hour? Yes → the engine calibrates once per session. No → the engine must track drift while music plays (spec 03, milestone 3).
 
