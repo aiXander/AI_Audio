@@ -1,0 +1,28 @@
+# halo.toml plus: the side variations drenched in reverb, cleared of low end (the
+# original owns the kick and bass), and a slow resonant filter sweep in opposite
+# phase, so the left side blooms open while the right goes dark, every 8 bars.
+
+layout = "layout.toml"
+
+[speakers.Hyperboom]
+height = 0.6
+
+[speakers.SoundLink]
+azimuth = -90
+height = -0.5
+source = "../../../outputs/spatial/variations/jungle/jungle_a2a_n0.80_s1.mp3"
+effects = [
+  { type = "HighpassFilter", cutoff_frequency_hz = 150 },
+  { type = "Sweep", beats = 32, low_hz = 350, high_hz = 14000, resonance = 0.35, phase_deg = 0 },
+  { type = "Reverb", room_size = 0.88, damping = 0.35, wet_level = 0.55, dry_level = 0.55, width = 1.0 },
+]
+
+[speakers.Boom3]
+azimuth = 90
+height = -0.5
+source = "../../../outputs/spatial/variations/jungle/jungle_a2a_n0.80_s2.mp3"
+effects = [
+  { type = "HighpassFilter", cutoff_frequency_hz = 150 },
+  { type = "Sweep", beats = 32, low_hz = 350, high_hz = 14000, resonance = 0.35, phase_deg = 180 },
+  { type = "Reverb", room_size = 0.88, damping = 0.35, wet_level = 0.55, dry_level = 0.55, width = 1.0 },
+]

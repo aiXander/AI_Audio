@@ -1,0 +1,17 @@
+# The original front and centre, slightly above the head; two seeds of the same
+# SA3 variation (noise 0.80) hard left and right, slightly below. Fixed in place.
+
+layout = "layout.toml"
+
+[speakers.Hyperboom]                       # front, raised: 0.6 m above the ears at 2 m ≈ +17°
+height = 0.6
+
+[speakers.SoundLink]                       # left, lowered: 0.5 m below at 1.8 m ≈ −15°
+azimuth = -90
+height = -0.5
+source = "../../../outputs/spatial/variations/jungle/jungle_a2a_n0.80_s1.mp3"
+
+[speakers.Boom3]                           # right, lowered
+azimuth = 90
+height = -0.5
+source = "../../../outputs/spatial/variations/jungle/jungle_a2a_n0.80_s2.mp3"

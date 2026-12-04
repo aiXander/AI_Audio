@@ -46,6 +46,9 @@ sidecar, `analysis.beatgrid`, unless the config sets `bpm` / `beat_offset`):
   Gate     pattern = "x..x..x...x..x..", step_beats = 0.25, fade_ms = 4:
            a step sequencer on the level ('x' on, '.' off); complementary
            patterns on two speakers bounce the beat between them.
+  Sweep    beats = 32, low_hz = 400, high_hz = 12000, resonance = 0.3,
+           phase_deg = 0: a resonant low-pass opening and closing once per
+           `beats`; opposite phases on two speakers make the space breathe.
 
 Top-level `rotation_seconds` turns the whole scene around the listener: every
 speaker's version travels the speaker ring, panned between neighbouring speakers
@@ -231,6 +234,20 @@ def gate(x: np.ndarray, sr: int, clock: dict, pattern: str = "x..x..x...x..x..",
     return x * np.convolve(on, np.ones(k) / k, mode="same").astype(np.float32)
 
 
+def sweep(x: np.ndarray, sr: int, clock: dict, beats: float = 32, low_hz: float = 400,
+          high_hz: float = 12000, resonance: float = 0.3, phase_deg: float = 0.0) -> np.ndarray:
+    """Resonant low-pass whose cutoff glides low → high → low once per `beats` (log scale)."""
+    pos = _beats(x, sr, clock) / beats - phase_deg / 360
+    cutoff = low_hz * (high_hz / low_hz) ** (0.5 - 0.5 * np.cos(2 * np.pi * pos))
+    filt = pedalboard.LadderFilter(mode=pedalboard.LadderFilter.Mode.LPF24, resonance=resonance)
+    out = np.empty_like(x)
+    block = 256
+    for i in range(0, x.shape[-1], block):
+        filt.cutoff_hz = float(cutoff[i])
+        out[:, i:i + block] = filt(x[:, i:i + block], sr, reset=False)
+    return out
+
+
 def _beats(x: np.ndarray, sr: int, clock: dict) -> np.ndarray:
     """Beat position of every sample (0 = the track's first beat)."""
     if not clock.get("bpm"):
@@ -239,7 +256,7 @@ def _beats(x: np.ndarray, sr: int, clock: dict) -> np.ndarray:
     return t * clock["bpm"] / 60
 
 
-SYNCED = {"Tremolo": tremolo, "Gate": gate}
+SYNCED = {"Tremolo": tremolo, "Gate": gate, "Sweep": sweep}
 
 
 def apply_effects(x: np.ndarray, sr: int, effects: list[dict], clock: dict, who: str) -> np.ndarray:
