@@ -25,7 +25,8 @@ The specs in `docs/TODO/` are **numbered in build order, and each one gates the 
 | [docs/TODO/01-manual-test.md](docs/TODO/01-manual-test.md) | step 1: Xander's no-code listening test with macOS's aggregate device and a DAW |
 | [docs/TODO/02-latency-measurement.md](docs/TODO/02-latency-measurement.md) | step 2: the Python script that measures each speaker's latency over half an hour |
 | [docs/TODO/03-engine.md](docs/TODO/03-engine.md) | step 3: the realtime engine (calibration, lookahead, per-speaker effects, the DJ controls) |
-| `sim/` (`simulate.py` docstring; `configs/layout.toml` = room + speakers, the other configs = per-speaker sources and pedalboard effect chains) | hearing a speaker setup on headphones: one track, one config → binaural WAV, a no-effects reference and a dry multichannel file per speaker, in `../outputs/spatial/sim/` |
+| `sim/` (`simulate.py` docstring; `configs/layout.toml` = room + speakers, the other configs = per-speaker sources and effect chains: pedalboard plugins plus tempo-synced `Tremolo` / `Gate` read from the track's beat grid) | hearing a speaker setup on headphones: one track, one config → binaural WAV, a no-effects reference and a dry multichannel file per speaker, in `../outputs/spatial/sim/` |
+| `variations.py` (docstring) | making other speakers' sources: SA3 audio-to-audio re-renders of a studio render (noise level × seed, its own conditioning, LoRA and CFG), beat-aligned with it, via `sa3lab/anarchy/headless.py` (GPU box when up), into `../outputs/spatial/variations/<name>/` |
 
 ## Standing debugging priors
 
@@ -35,7 +36,7 @@ The specs in `docs/TODO/` are **numbered in build order, and each one gates the 
 
 ## Repo layout
 
-`sim/` is the headphone simulator (own `uv` env; HRTF downloads into `../models/hrtf/`). Planned: `measure/` (step 2, Python, `uv`) and the engine (step 3; its language and whether it lives here or in WZRD is an open decision in the spec).
+`sim/` is the headphone simulator (own `uv` env; HRTF downloads into `../models/hrtf/`); `variations.py` makes SA3 variations (MLX venv). Planned: `measure/` (step 2, Python, `uv`) and the engine (step 3; its language and whether it lives here or in WZRD is an open decision in the spec).
 
 ## Load-bearing rules
 
@@ -51,5 +52,6 @@ The specs in `docs/TODO/` are **numbered in build order, and each one gates the 
 
 ## Commands
 
-- Headphone simulation: `cd sim && uv run simulate.py configs/effects.toml <track> [--start 30 --duration 60]` (`bass-split.toml`, `stems.toml` likewise; `stems.toml` needs a `source` file per speaker).
+- Headphone simulation: `cd sim && uv run simulate.py configs/effects.toml <track> [--start 30 --duration 60]` (`orbit.toml`, `scatter.toml`, `bass-split.toml`, `stems.toml` likewise; `stems.toml` needs a `source` file per speaker).
+- SA3 variations: `../stable-audio-3/optimized/mlx/.venv/bin/python variations.py <studio render> [--noise 0.35 0.5 0.65 0.8] [--seeds 1 2] [--name x]`.
 - Python work uses `uv`.

@@ -1,6 +1,7 @@
 # Spec 01, test 3: bass only on the Hyperboom, the rest on the two small speakers.
 
 layout = "layout.toml"
+level_match = false          # the balance between speakers is the point here
 
 [speakers.Hyperboom]
 effects = [{ type = "LowpassFilter", cutoff_frequency_hz = 150 }]

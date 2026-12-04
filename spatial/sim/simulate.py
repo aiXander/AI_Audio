@@ -12,7 +12,7 @@ shoebox room and renders what your two ears would hear:
              (MIT KEMAR, diffuse-field equalized), plus a diffuse reverb tail at
              `room.tail` level
 
-Outputs in ../../outputs/spatial/sim/<config>__<track>/:
+Outputs in ../../outputs/spatial/sim/<config>__<track>/ (or --out), named sim_<folder>_*:
   *_binaural.wav    the simulation: listen on headphones
   *_reference.wav   same speakers and room, every speaker playing the plain
                     source (no effects): tells you whether the effects or just
@@ -33,9 +33,23 @@ fields per speaker. Speaker fields:
   lag_ms       extra delay, to hear what unsynced Bluetooth does
   source       a file for this speaker only (a stem, an SA3 variation);
                relative to the config file; default: the main input
-  effects      list of pedalboard plugins: {type = "LowpassFilter",
-               cutoff_frequency_hz = 800}; any pedalboard class name works
+  effects      list of effects, applied in order: any pedalboard plugin
+               ({type = "LowpassFilter", cutoff_frequency_hz = 800}) or one of
+               the tempo-synced effects below
   mute         true to leave this speaker out
+
+Tempo-synced effects (bpm and first-beat time come from the track's studio
+sidecar, `analysis.beatgrid`, unless the config sets `bpm` / `beat_offset`):
+  Tremolo  beats = 8, depth = 1.0, phase_deg = 0: level swells once per `beats`.
+           The same rate on every speaker with phases 0/120/240 = the track
+           circles around you.
+  Gate     pattern = "x..x..x...x..x..", step_beats = 0.25, fade_ms = 4:
+           a step sequencer on the level ('x' on, '.' off); complementary
+           patterns on two speakers bounce the beat between them.
+
+Top-level `level_match` (default true) sets every speaker's version to the same
+loudness after its effects, so an effect changes the colour, not the balance
+(set false when the balance is the point, as in a bass split).
 
 The KEMAR HRTF (1.1 MB) downloads into AI_Audio/models/hrtf/ on first run.
 Static head only: turning your head moves the whole scene with it.
@@ -46,6 +60,7 @@ Static head only: turning your head moves the whole scene with it.
 from __future__ import annotations
 
 import argparse
+import json
 import shutil
 import tomllib
 import urllib.request
@@ -197,23 +212,61 @@ def read_audio(path: Path, sr: int | None, start: float, duration: float) -> tup
     return x, file_sr
 
 
-def speaker_version(x: np.ndarray, sr: int, spk: dict, effects: bool) -> np.ndarray:
+def tremolo(x: np.ndarray, sr: int, clock: dict, beats: float = 8, depth: float = 1.0,
+            phase_deg: float = 0.0) -> np.ndarray:
+    cycles = _beats(x, sr, clock) / beats - phase_deg / 360
+    return x * (1 - depth + depth * (0.5 + 0.5 * np.cos(2 * np.pi * cycles)))
+
+
+def gate(x: np.ndarray, sr: int, clock: dict, pattern: str = "x..x..x...x..x..",
+         step_beats: float = 0.25, fade_ms: float = 4.0) -> np.ndarray:
+    steps = np.floor(_beats(x, sr, clock) / step_beats).astype(int) % len(pattern)
+    on = np.array([c in "xX" for c in pattern], np.float32)[steps]
+    k = max(1, int(fade_ms / 1000 * sr))
+    return x * np.convolve(on, np.ones(k) / k, mode="same").astype(np.float32)
+
+
+def _beats(x: np.ndarray, sr: int, clock: dict) -> np.ndarray:
+    """Beat position of every sample (0 = the track's first beat)."""
+    if not clock.get("bpm"):
+        raise SystemExit("a tempo-synced effect needs `bpm` (no studio sidecar with a beat grid)")
+    t = clock["t0"] + np.arange(x.shape[-1]) / sr
+    return t * clock["bpm"] / 60
+
+
+SYNCED = {"Tremolo": tremolo, "Gate": gate}
+
+
+def apply_effects(x: np.ndarray, sr: int, effects: list[dict], clock: dict, who: str) -> np.ndarray:
+    chain: list = []
+    for fx in effects:
+        fx = dict(fx)
+        kind = fx.pop("type")
+        if kind in SYNCED:
+            if chain:
+                x, chain = pedalboard.Pedalboard(chain)(x, sr), []
+            x = SYNCED[kind](x, sr, clock, **fx)
+        elif hasattr(pedalboard, kind):
+            chain.append(getattr(pedalboard, kind)(**fx))
+        else:
+            raise SystemExit(f"speaker {who}: unknown effect type {kind!r}")
+    return pedalboard.Pedalboard(chain)(x, sr) if chain else x
+
+
+def speaker_version(x: np.ndarray, sr: int, spk: dict, clock: dict, level_match: bool) -> np.ndarray:
     """Mono signal this speaker emits."""
     x = np.pad(x, ((0, 0), (0, int(TAIL_S * sr))))
+    x = apply_effects(x, sr, spk.get("effects", []), clock, spk["name"])
     chain = []
-    if effects:
-        for fx in spk.get("effects", []):
-            fx = dict(fx)
-            kind = fx.pop("type")
-            if not hasattr(pedalboard, kind):
-                raise SystemExit(f"speaker {spk['name']}: unknown effect type {kind!r}")
-            chain.append(getattr(pedalboard, kind)(**fx))
     if spk.get("bass_cut_hz"):
         chain += [pedalboard.HighpassFilter(spk["bass_cut_hz"]) for _ in range(2)]  # ~12 dB/oct
     if spk.get("treble_cut_hz"):
         chain.append(pedalboard.LowpassFilter(spk["treble_cut_hz"]))
-    y = pedalboard.Pedalboard(chain)(x, sr) if chain else x
-    y = y.mean(0)
+    y = (pedalboard.Pedalboard(chain)(x, sr) if chain else x).mean(0)
+    if level_match:
+        lufs = pyloudnorm.Meter(sr).integrated_loudness(y)
+        if np.isfinite(lufs):
+            y = y * 10 ** ((-23.0 - lufs) / 20)
     y *= 10 ** (spk.get("gain_db", 0.0) / 20)
     lag = int(spk.get("lag_ms", 0.0) / 1000 * sr)
     return np.pad(y, (lag, 0))[: y.shape[0]]
@@ -258,6 +311,15 @@ def trim_silence(x: np.ndarray, sr: int, floor_db: float = -70) -> np.ndarray:
     return x[:, : loud[-1] + int(0.1 * sr)] if loud.size else x
 
 
+def _beatgrid(track: Path) -> dict:
+    """bpm + first-beat time (s) from a studio render's sidecar, if it has one."""
+    side = Path(str(track) + ".json")
+    try:
+        return json.loads(side.read_text())["analysis"]["beatgrid"]
+    except (OSError, KeyError, ValueError):
+        return {}
+
+
 # --- main -----------------------------------------------------------------
 
 def main() -> None:
@@ -293,12 +355,18 @@ def main() -> None:
         else:
             sources.append(main_audio)
     responses = [room_response(spk, room, hrtf, sr) for spk in speakers]
+    grid = _beatgrid(track)
+    bpm = float(cfg.get("bpm", grid.get("bpm", 0)))
+    clock = {"bpm": bpm, "t0": start - float(cfg.get("beat_offset", grid.get("phase", 0.0)))}
+    level_match = bool(cfg.get("level_match", True))
+    if bpm:
+        print(f"tempo {bpm:g} BPM, first beat at {start - clock['t0']:.3f} s")
 
-    out = args.out or OUT_ROOT / f"{cfg_path.stem}__{track.stem}"
+    out = args.out or OUT_ROOT / f"{cfg_path.stem}__{track.stem[:40]}"
     out.mkdir(parents=True, exist_ok=True)
-    tag = f"sim_{cfg_path.stem}_{track.stem}"
+    tag = f"sim_{out.name}"
 
-    versions = [speaker_version(x, sr, s, effects=True) for x, s in zip(sources, speakers)]
+    versions = [speaker_version(x, sr, s, clock, level_match) for x, s in zip(sources, speakers)]
     sf.write(out / f"{tag}_binaural.wav",
              loudness_match(trim_silence(render(versions, responses, sr, room), sr), sr).T, sr)
 
@@ -310,7 +378,7 @@ def main() -> None:
     sf.write(out / f"{tag}_speakers.wav", (dry * (0.98 / peak if peak > 0.98 else 1)).T, sr)
 
     if not args.no_reference:
-        plain = [speaker_version(x, sr, {**s, "effects": []}, effects=False)
+        plain = [speaker_version(x, sr, {**s, "effects": []}, clock, level_match)
                  for x, s in zip(sources, speakers)]
         sf.write(out / f"{tag}_reference.wav",
                  loudness_match(trim_silence(render(plain, responses, sr, room), sr), sr).T, sr)

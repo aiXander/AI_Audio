@@ -1,0 +1,24 @@
+# Bass anchored in front, the top end chopped into 16th-note patterns that bounce
+# between the two speakers behind you (complementary patterns: never both on).
+# One step = a 16th note at the track's tempo; 16 steps = one bar.
+
+layout = "layout.toml"
+
+[speakers.Hyperboom]                       # front: the floor, low end only, continuous
+effects = [{ type = "LowpassFilter", cutoff_frequency_hz = 220 }]
+
+[speakers.SoundLink]                       # back left: phased hats and breaks
+# source = "../../../outputs/spatial/variations/jungle/jungle_a2a_n0.50_s1.mp3"
+effects = [
+  { type = "HighpassFilter", cutoff_frequency_hz = 900 },
+  { type = "Phaser", rate_hz = 0.5, depth = 0.8, mix = 0.5 },
+  { type = "Gate", pattern = "x..x..x...x..x.." },
+]
+
+[speakers.Boom3]                           # back right: the answer, with a dotted-8th echo
+# source = "../../../outputs/spatial/variations/jungle/jungle_a2a_n0.65_s2.mp3"
+effects = [
+  { type = "HighpassFilter", cutoff_frequency_hz = 900 },
+  { type = "Gate", pattern = "..x..x..x..x..x." },
+  { type = "Delay", delay_seconds = 0.2586, feedback = 0.35, mix = 0.35 },  # 3/16 at 174 BPM
+]

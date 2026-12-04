@@ -1,0 +1,24 @@
+# The track circles around you: each speaker swells in turn, once every two bars,
+# front → back right → back left. Each speaker adds its own colour on top, so the
+# sound changes character as it travels.
+# To play SA3 variations on the two back speakers, uncomment their `source` lines
+# (outputs/spatial/variations/<track>/) and pick the files you like.
+
+layout = "layout.toml"
+
+[speakers.Hyperboom]                       # front: dry, never fully gone (it holds the bass)
+effects = [{ type = "Tremolo", beats = 8, depth = 0.6, phase_deg = 0 }]
+
+[speakers.Boom3]                           # back right: chorus shimmer
+# source = "../../../outputs/spatial/variations/jungle/jungle_a2a_n0.50_s1.mp3"
+effects = [
+  { type = "Chorus", rate_hz = 0.8, depth = 0.4, mix = 0.6 },
+  { type = "Tremolo", beats = 8, depth = 0.95, phase_deg = 120 },
+]
+
+[speakers.SoundLink]                       # back left: a long reverb wash
+# source = "../../../outputs/spatial/variations/jungle/jungle_a2a_n0.65_s2.mp3"
+effects = [
+  { type = "Reverb", room_size = 0.9, damping = 0.3, wet_level = 0.7, dry_level = 0.4 },
+  { type = "Tremolo", beats = 8, depth = 0.95, phase_deg = 240 },
+]
