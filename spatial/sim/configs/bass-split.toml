@@ -1,0 +1,12 @@
+# Spec 01, test 3: bass only on the Hyperboom, the rest on the two small speakers.
+
+layout = "layout.toml"
+
+[speakers.Hyperboom]
+effects = [{ type = "LowpassFilter", cutoff_frequency_hz = 150 }]
+
+[speakers.SoundLink]
+effects = [{ type = "HighpassFilter", cutoff_frequency_hz = 150 }]
+
+[speakers.Boom3]
+effects = [{ type = "HighpassFilter", cutoff_frequency_hz = 150 }]

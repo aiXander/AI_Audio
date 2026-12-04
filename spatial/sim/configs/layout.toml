@@ -1,0 +1,35 @@
+# The room and the physical speakers, shared by every test config.
+# Measure your own room and replace these numbers; the defaults are a guess.
+
+[room]
+size = [6.0, 5.0, 2.7]       # metres: front-back, left-right, height
+listener = [3.0, 2.5, 1.2]   # head position in the room (1.2 m = seated ear height)
+absorption = 0.4             # 0 = hard walls (echoey), 1 = no reflections at all
+order = 2                    # wall bounces simulated (0 = free field, no room)
+tail = 0.15                  # diffuse reverb level; 0 = off
+tail_size = 0.5              # diffuse reverb size, 0-1
+
+# azimuth: clockwise from straight ahead (0 front, 90 right, 180 behind, -90 left)
+# height: relative to ear height. bass_cut_hz / treble_cut_hz: the speaker's own
+# roll-off (guesses until spec 02's sweep measures the real response).
+
+[[speaker]]
+name = "Hyperboom"
+azimuth = 0
+distance = 2.0
+height = -0.9                # on the floor
+bass_cut_hz = 45
+
+[[speaker]]
+name = "SoundLink"
+azimuth = -120               # back left
+distance = 1.8
+height = -0.4                # on a table
+bass_cut_hz = 80
+
+[[speaker]]
+name = "Boom3"
+azimuth = 120                # back right
+distance = 1.8
+height = -0.4
+bass_cut_hz = 90

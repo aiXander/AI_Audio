@@ -1,0 +1,14 @@
+# Spec 01, test 2: one stem per speaker. `source` is a file per speaker, relative
+# to this config; point them at separated stems of the same track (equal length,
+# same start). Speakers without `source` play the main input.
+
+layout = "layout.toml"
+
+[speakers.Hyperboom]
+source = "../../../outputs/spatial/stems/TRACK/bass.wav"
+
+[speakers.SoundLink]
+source = "../../../outputs/spatial/stems/TRACK/drums.wav"
+
+[speakers.Boom3]
+source = "../../../outputs/spatial/stems/TRACK/other.wav"

@@ -4,7 +4,7 @@
 
 Turn a single audio track into a **spatial soundscape on ordinary Bluetooth speakers**: render several versions of the track (stems, filtered or reverbed copies, SA3 variations), send each version to a different speaker placed around the listener, and keep the speakers in sync by measuring them with the Mac's microphone. The end goal is a tool Xander can **DJ live** with: effects and routing per speaker, played as an instrument. It serves the repo's north star (an hour of original music performed live, see [../CLAUDE.md](../CLAUDE.md)) by adding the room as a dimension of the performance.
 
-Nothing is built. The idea, the research behind it and the design are in [docs/TODO/00-idea-and-research.md](docs/TODO/00-idea-and-research.md).
+Built so far: a headphone simulator (`sim/`) that renders the speakers binaurally, to judge ideas before touching hardware. The idea, the research behind it and the design are in [docs/TODO/00-idea-and-research.md](docs/TODO/00-idea-and-research.md).
 
 **His speakers:** UE Hyperboom (Bluetooth, 3.5 mm aux, optical in; the only one with real bass), Bose SoundLink Mini II (Bluetooth, 3.5 mm aux), UE Boom 3 (Bluetooth only). The operating centre is the M2 MacBook.
 
@@ -25,6 +25,7 @@ The specs in `docs/TODO/` are **numbered in build order, and each one gates the 
 | [docs/TODO/01-manual-test.md](docs/TODO/01-manual-test.md) | step 1: Xander's no-code listening test with macOS's aggregate device and a DAW |
 | [docs/TODO/02-latency-measurement.md](docs/TODO/02-latency-measurement.md) | step 2: the Python script that measures each speaker's latency over half an hour |
 | [docs/TODO/03-engine.md](docs/TODO/03-engine.md) | step 3: the realtime engine (calibration, lookahead, per-speaker effects, the DJ controls) |
+| `sim/` (`simulate.py` docstring; `configs/layout.toml` = room + speakers, the other configs = per-speaker sources and pedalboard effect chains) | hearing a speaker setup on headphones: one track, one config → binaural WAV, a no-effects reference and a dry multichannel file per speaker, in `../outputs/spatial/sim/` |
 
 ## Standing debugging priors
 
@@ -34,7 +35,7 @@ The specs in `docs/TODO/` are **numbered in build order, and each one gates the 
 
 ## Repo layout
 
-Only `docs/` exists. Planned: `measure/` (step 2, Python, `uv`) and the engine (step 3; its language and whether it lives here or in WZRD is an open decision in the spec).
+`sim/` is the headphone simulator (own `uv` env; HRTF downloads into `../models/hrtf/`). Planned: `measure/` (step 2, Python, `uv`) and the engine (step 3; its language and whether it lives here or in WZRD is an open decision in the spec).
 
 ## Load-bearing rules
 
@@ -50,4 +51,5 @@ Only `docs/` exists. Planned: `measure/` (step 2, Python, `uv`) and the engine (
 
 ## Commands
 
-None yet. Python work uses `uv`.
+- Headphone simulation: `cd sim && uv run simulate.py configs/effects.toml <track> [--start 30 --duration 60]` (`bass-split.toml`, `stems.toml` likewise; `stems.toml` needs a `source` file per speaker).
+- Python work uses `uv`.

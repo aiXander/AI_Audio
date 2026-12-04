@@ -1,0 +1,13 @@
+[project]
+name = "spatial-sim"
+version = "0.1.0"
+description = "Headphone simulation of several speakers placed around the listener (binaural render)"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy",
+    "scipy",
+    "soundfile",
+    "pedalboard",
+    "h5py",
+    "pyloudnorm",
+]
