@@ -1,5 +1,7 @@
 # 03 — The realtime engine
 
+**Proposal pending:** [04-control-room.md](04-control-room.md) would replace this spec: milestones 1, 2 and 4 as a Python engine with a browser page, the rest as later specs. Until Xander accepts it, this spec stands.
+
 **Depends on:** spec 01's listening notes (which content works) and spec 02's numbers (static calibration or drift tracking). Neither exists yet; do not start here.
 **Decide first (Xander):** where the engine lives and in which language. Agent recommendation in [00](00-idea-and-research.md): Rust, sharing WZRD's MCP agent.
 
