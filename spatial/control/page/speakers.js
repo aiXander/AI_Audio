@@ -172,7 +172,7 @@ function tele() {
     const d = root.querySelector(`[data-dot="${CSS.escape(n)}"]`);
     if (d) d.className = "dot " + statusClass(otele(n));
   }
-  draw();
+  if (S.teleStruct) draw();
 }
 
 export const speakers = { el, doc: () => draw(), tele, show: () => loadDevices().then(() => draw(true)) };

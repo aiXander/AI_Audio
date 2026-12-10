@@ -150,7 +150,7 @@ function draw(force = false) {
 const meters = {};
 function tele() {
   if (!root) return;
-  draw();
+  if (S.teleStruct || S.tele.measure) draw(); // measure progress is not structural, but this view shows it
   const t = S.tele;
   for (const [n] of enabledOutputs()) {
     const b = root.querySelector(`[data-meter="${CSS.escape(n)}"]`);
