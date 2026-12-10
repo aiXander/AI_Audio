@@ -2,7 +2,7 @@ PORT ?= 7860
 URL  := http://127.0.0.1:$(PORT)/sa3/app
 UP   := curl -s -o /dev/null http://127.0.0.1:$(PORT)/
 
-.PHONY: start stop arranger push pull help archive archive-check beast beast-logs
+.PHONY: start stop arranger spatial push pull help archive archive-check beast beast-logs
 .DEFAULT_GOAL := help
 
 help: ## List targets
@@ -33,6 +33,12 @@ arranger: ## (Re)start the SA3 Arranger (song-sketch mini-DAW) on :7861 in the f
 	(for i in $$(seq 1 40); do curl -s -o /dev/null http://127.0.0.1:7861/ && break; sleep 0.25; done; \
 	 open http://127.0.0.1:7861/) & \
 	exec sa3lab/arranger/arranger
+
+# The spatial control room (spatial/control/) is its own server on :7862; it never touches the
+# studio. Builds in release (cargo picks the pinned toolchain from spatial/control/), driven by curl.
+spatial: ## (Re)start the spatial control room (speaker engine, curl API) on :7862 in the foreground
+	@pkill -x spatial-control && sleep 0.5 || true; \
+	cd spatial/control && exec cargo run --release --bin spatial-control
 
 push: ## Commit + push every submodule, then AI_Audio (make push m="message")
 	@scripts/sync.sh push "$(m)"

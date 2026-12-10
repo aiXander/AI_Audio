@@ -1,0 +1,4 @@
+# Pinned to WZRD's toolchain so the engine crate drops into its workspace.
+[toolchain]
+channel = "1.99.1"
+components = ["clippy", "rustfmt"]

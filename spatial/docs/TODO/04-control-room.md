@@ -1,6 +1,6 @@
 # 04 — The control room (MVP)
 
-**Status: accepted 2026-12-10, after a two-round review with Xander; nothing built yet.** Written from surveys of this folder, the studio (`../sa3lab`), WZRD (`~/Documents/GitHub/Gigabrain/VJ/WZRD`), the LED controller (`~/Documents/GitHub/animated_LED`) and the audio-analysis server (`~/Documents/GitHub/Realtime_PyAudio_FFT`). It replaces the former specs 02 (a standalone latency-measurement script, now this tool's calibration and soak run) and 03 (the engine milestones, now this MVP plus *Later*). Claims marked *(inferred)* are reasoning, not measurements.
+**Status: accepted 2026-12-10 after a two-round review with Xander. Step 1 (engine + server, driven by curl) is built: see [reference/control-room.md](../reference/control-room.md). Next: step 2, calibration.** Written from surveys of this folder, the studio (`../sa3lab`), WZRD (`~/Documents/GitHub/Gigabrain/VJ/WZRD`), the LED controller (`~/Documents/GitHub/animated_LED`) and the audio-analysis server (`~/Documents/GitHub/Realtime_PyAudio_FFT`). It replaces the former specs 02 (a standalone latency-measurement script, now this tool's calibration and soak run) and 03 (the engine milestones, now this MVP plus *Later*). Claims marked *(inferred)* are reasoning, not measurements.
 
 ## Goal
 
@@ -32,7 +32,7 @@ devices    one stream per device, keep-alive, clock fit, built-in mic
 taps       telemetry (levels, heard position, clock error) · later a monitor output
 ```
 
-One binary, `spatial-control` (port 7862, bound to 127.0.0.1). Its `axum` side owns the session document, serves the page and the API, and saves and loads. It hands the engine library each new document and each command. The engine library owns the devices: callbacks read an atomically swapped snapshot of the parsed session and exchange audio and telemetry with the engine thread through lock-free rings. Callbacks never allocate, lock or log. The engine opens files itself and writes calibration recordings to disk; no audio crosses into the web side.
+One binary, `spatial-control` (port 7862, bound to 127.0.0.1). Its `axum` side owns the session document, serves the page and the API, and saves and loads. It hands the engine library each new document and each command. The engine library owns the devices: each callback reads an atomically swapped plan (sources held in memory, strip, delay, anchor) and renders its own outputs; counters and timestamps go back to the engine thread lock-free. Callbacks never allocate, lock or log. The engine opens files itself and writes calibration recordings to disk; no audio crosses into the web side.
 
 ## Terms
 
@@ -87,14 +87,13 @@ All loose JSON (`serde` with unknown keys kept and ignored), so each side can gr
 2. **Engine API** (server ↔ engine library, in process): apply the whole session document on every change (the engine diffs and converges), the same commands, a telemetry channel back. This is the surface WZRD embeds later.
 3. **Source** (inside the engine): a trait with `info()` → channels, sample rate, length or none, group labels; `read(pos, n)` → `n × channels` f32. A live source later is a ring buffer behind the same two calls.
 
-A file's groups come from a manifest beside it, `<file>.spatial.json` (`{"groups":[{"label","ch"}], "bpm", "beat_offset"}`). With no manifest, channels pair up in order and route to the outputs in order.
+A file's groups come from a manifest beside it, `<stem>.spatial.json` (`{"groups":[{"label","ch"}], "bpm", "beat_offset"}`). With no manifest, channels pair up in order and route to the outputs in order.
 
 ## Engine rules
 
 **Alignment, the one piece of math.**
 - Each output has a measured latency `L`: the time from the engine handing a sample to the device until the microphone hears it (stream buffer, Bluetooth, the speaker's own buffer, the air).
-- `L_max` is the largest `L` among enabled outputs. Each output gets a compensating delay `D = L_max − L + trim_ms`.
-- All outputs then sound together, `L_max` after the engine's write position. Heard position = write position − `L_max`.
+- As built: `base = max(L − trim_ms)` over enabled outputs and `D = base − L + trim_ms` (the spec's `L_max − L + trim` up to one shared constant, never negative). Heard position = write position − `base`.
 - Files and live input are treated the same. Spec 00's "lookahead" is this with the file started `L_max` early.
 - An output with no microphone path (a virtual device) takes a hand-set `latency_ms`.
 
@@ -157,8 +156,8 @@ Also: a `make spatial` target beside `make arranger`, and one small change to `s
 
 Built in one push; the hardware session at the end is the test.
 
-1. Engine library, server and HTTP twins (`curl` drives everything): file stack and generators, routes, strips, alignment, keep-alive, telemetry.
-2. Calibration, verify, soak.
+1. ~~Engine library, server and HTTP twins~~ **Done** (`spatial/control/`, `make spatial`). Verified on BlackHole only: trims of +120 and −35 ms measured exactly in a loopback recording, 2 min of a 6-channel file with 0 underruns and 0 slips, panic silent within one telemetry tick. Done — see [reference/control-room.md](../reference/control-room.md).
+2. **Next:** calibration, verify, soak. Record the mic inside the engine (a `cpal` input stream), never with ffmpeg's avfoundation capture: it drops buffers (reference *Invariants and traps*).
 3. The page.
 4. The `--real` export in `sim/`.
 
