@@ -67,7 +67,7 @@ AI_AUDIO = HERE.parent
 OUTPUTS = (AI_AUDIO / "outputs").resolve()
 BEAST_URL = os.environ.get("SA3_BEAST_URL", "")
 HEALTH_TTL = 10.0
-HEALTH_TIMEOUT = 1.5
+HEALTH_TIMEOUT = 4.0                 # a Tailscale relay (DERP) link answers /health in 0.7-2.2 s
 ARCHIVE_EVERY = 300
 PREF_KEY = "render_on"
 
