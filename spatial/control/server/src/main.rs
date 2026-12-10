@@ -23,7 +23,7 @@ use axum::{Json, Router};
 use serde_json::{Value, json};
 use spatial_engine::{Command, Engine};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tokio::sync::broadcast;
 
 type Shared = Arc<App>;
@@ -185,14 +185,22 @@ async fn client(app: Shared, mut socket: WebSocket) {
     );
     let mut rx = app.tx.subscribe();
     let hello = json!({"channel": "state", "doc": app.doc()}).to_string();
-    if socket.send(Message::Text(hello.into())).await.is_err() {
+    if socket.send(Message::Text(hello.into())).await.is_err()
+        || socket
+            .send(Message::Text(app.latest_telemetry().into()))
+            .await
+            .is_err()
+    {
         return;
     }
     loop {
         tokio::select! {
             out = rx.recv() => match out {
                 Ok(text) => if socket.send(Message::Text(text.into())).await.is_err() { return },
-                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                // Telemetry frames are diffs: after a gap, resend the whole.
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    if socket.send(Message::Text(app.latest_telemetry().into())).await.is_err() { return }
+                }
                 Err(_) => return,
             },
             inp = socket.recv() => {
@@ -295,13 +303,7 @@ async fn main() {
     let (engine, tele_rx) = Engine::start();
     engine.apply(spatial_engine::Session::from_value(&doc).expect("initial document validated"));
     let (tx, _) = broadcast::channel(256);
-    let app = Arc::new(App {
-        doc: Mutex::new(doc),
-        engine,
-        tx,
-        telemetry: Mutex::new(Default::default()),
-        paths,
-    });
+    let app = Arc::new(App::new(doc, engine, tx, paths));
     let app2 = app.clone();
     std::thread::spawn(move || {
         while let Ok(t) = tele_rx.recv() {

@@ -29,6 +29,9 @@ pub struct App {
     /// Outbound WebSocket frames: `state` patches and `telemetry`.
     pub tx: broadcast::Sender<String>,
     pub telemetry: Mutex<Telemetry>,
+    /// The last telemetry frame as JSON: each broadcast carries only the
+    /// merge-patch difference from it (`latest_telemetry` gives the whole).
+    last_tele: Mutex<Value>,
     pub paths: Paths,
 }
 
@@ -42,6 +45,29 @@ fn bad(msg: impl Into<String>) -> Fail {
 const AUDIO_EXT: [&str; 8] = ["flac", "wav", "mp3", "aiff", "aif", "ogg", "m4a", "opus"];
 
 impl App {
+    pub fn new(doc: Value, engine: Engine, tx: broadcast::Sender<String>, paths: Paths) -> App {
+        App {
+            doc: Mutex::new(doc),
+            engine,
+            tx,
+            telemetry: Mutex::new(Default::default()),
+            last_tele: Mutex::new(json!({})),
+            paths,
+        }
+    }
+
+    /// The whole latest telemetry frame, for a client that connects or
+    /// fell behind the broadcast.
+    pub fn latest_telemetry(&self) -> String {
+        let mut v = self
+            .last_tele
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        v["channel"] = json!("telemetry");
+        v.to_string()
+    }
+
     /// The startup document: defaults, plus the saved rig if there is one.
     pub fn initial_doc(paths: &Paths) -> Value {
         let mut doc = Session::default_value();
@@ -391,16 +417,52 @@ impl App {
         let ended = t.playing
             && t.duration_s.is_some_and(|d| t.pos_heard_s >= d)
             && !self.doc()["transport"]["loop"].as_bool().unwrap_or(false);
-        let mut msg = serde_json::to_value(&t).unwrap_or_default();
-        msg["channel"] = json!("telemetry");
+        let mut now = serde_json::to_value(&t).unwrap_or_default();
         *self.telemetry.lock().unwrap_or_else(|e| e.into_inner()) = t;
-        let _ = self.tx.send(msg.to_string());
+        let patch = {
+            let mut last = self.last_tele.lock().unwrap_or_else(|e| e.into_inner());
+            // A client drops a diff older than the whole frame it was sent.
+            now["seq"] = json!(last["seq"].as_u64().unwrap_or(0) + 1);
+            let p = diff(&last, &now);
+            *last = now;
+            p
+        };
+        let _ = self
+            .tx
+            .send(json!({"channel": "telemetry", "patch": patch}).to_string());
         if ended {
             let _ = self.patch(
                 &json!({"transport": {"playing": false, "pos_s": 0}}),
                 "engine",
             );
         }
+    }
+}
+
+/// The JSON merge patch (RFC 7386) that turns `a` into `b`: changed keys
+/// only, `null` for a removed one (a `null` value counts as absent, which
+/// is how the page reads a missing key anyway).
+fn diff(a: &Value, b: &Value) -> Value {
+    match (a, b) {
+        (Value::Object(a), Value::Object(b)) => {
+            let mut out = serde_json::Map::new();
+            for (k, vb) in b {
+                match a.get(k) {
+                    Some(va) if va == vb => {}
+                    Some(va) if va.is_object() && vb.is_object() => {
+                        out.insert(k.clone(), diff(va, vb));
+                    }
+                    _ => {
+                        out.insert(k.clone(), vb.clone());
+                    }
+                }
+            }
+            for k in a.keys().filter(|k| !b.contains_key(*k)) {
+                out.insert(k.clone(), Value::Null);
+            }
+            Value::Object(out)
+        }
+        _ => b.clone(),
     }
 }
 

@@ -3,13 +3,21 @@
 // patch (JSON merge patch), cmd (a command), put (whole values at dotted paths, one commit).
 // Views subscribe with on("doc" | "tele" | "conn", fn).
 
-export const S = { doc: null, tele: null, devices: [], up: false };
+// Telemetry arrives as merge-patch diffs of the previous frame (`seq` orders them; a whole frame on
+// connect). `S.teleStruct` is true when a frame changed more than the fast-moving fields (position,
+// levels, clock, a running measurement), so views rebuild only then. `S.teleAt` = when it arrived.
+export const S = { doc: null, tele: null, devices: [], up: false, teleStruct: true, teleAt: 0 };
+const FAST = new Set(["seq", "pos_heard_s", "mic", "measure"]);
+const FAST_OUT = new Set(["peak_db", "clock_ppm", "clock_residual_ms"]);
+const structural = (p) => Object.entries(p).some(([k, v]) => k === "outputs"
+  ? Object.values(v || {}).some((o) => !o || Object.keys(o).some((f) => !FAST_OUT.has(f)))
+  : !FAST.has(k));
 const subs = { doc: new Set(), tele: new Set(), conn: new Set() };
 export const on = (kind, fn) => subs[kind].add(fn);
 const emit = (kind) => subs[kind].forEach((fn) => { try { fn(); } catch (e) { console.error(e); } });
 
 // RFC 7386, the same as the server's merge_patch.
-export function mergePatch(target, patch) {
+function mergePatch(target, patch) {
   if (patch === null || typeof patch !== "object" || Array.isArray(patch)) return patch;
   if (target === null || typeof target !== "object" || Array.isArray(target)) target = {};
   for (const [k, v] of Object.entries(patch)) {
@@ -37,7 +45,18 @@ export function connect() {
       if (m.doc) S.doc = m.doc; else S.doc = mergePatch(S.doc, m.patch);
       emit("doc");
     } else if (m.channel === "telemetry") {
-      S.tele = m; emit("tele");
+      if (m.patch) {
+        if (S.tele && (m.patch.seq ?? 0) <= (S.tele.seq ?? 0)) return; // older than the whole frame we hold
+        S.tele = mergePatch(S.tele || {}, m.patch);
+        S.teleStruct = structural(m.patch);
+      } else {
+        delete m.channel;
+        S.tele = m.outputs ? m : null; // a server that just booted has no frame yet: its first diff is the whole
+        if (!S.tele) return;
+        S.teleStruct = true;
+      }
+      S.teleAt = performance.now();
+      emit("tele");
     } else if (m.channel === "reply") {
       const p = pending.get(m.id);
       if (p) { pending.delete(m.id); m.ok ? p.res(m.result) : p.rej(new Error(m.error)); }
@@ -117,8 +136,10 @@ export const outputs = () => Object.entries(S.doc?.rig?.outputs || {});
 export const enabledOutputs = () => outputs().filter(([, o]) => o.enabled !== false);
 export const otele = (name) => S.tele?.outputs?.[name] || null;
 export const strip = (name) => ({ gain_db: 0, mute: false, solo: false, hp_hz: null, lp_hz: null, reverb: 0, ...(S.doc?.scene?.strips?.[name] || {}) });
-/** The routes in effect: the scene's, or (when it has none) the engine's automatic pairing. */
-export const routes = () => (S.doc?.scene?.routes?.length ? S.doc.scene.routes : S.tele?.routes || []).map((r) => ({ gain_db: 0, ...r }));
+/** The editable routes in effect: the scene's, or (when it has none) the engine's automatic pairing.
+ *  Placed sources' panned shares are left out: the room map moves those. */
+export const routes = () => (S.doc?.scene?.routes?.length ? S.doc.scene.routes : (S.tele?.routes || []).filter((r) => !r.panned))
+  .map(({ from, to, gain_db = 0 }) => ({ from, to, gain_db }));
 export const groups = () => (S.tele?.sources || []).flatMap((s, i) => (s.groups || []).map((g) => ({ ...g, src: i })));
 
 export function statusClass(t) {
