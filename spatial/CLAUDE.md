@@ -23,9 +23,7 @@ The specs in `docs/TODO/` are **numbered in build order, and each one gates the 
 |---|---|
 | [docs/TODO/00-idea-and-research.md](docs/TODO/00-idea-and-research.md) | starting any work here: the idea, what research found, the design, the bottlenecks, the decisions still open |
 | [docs/TODO/01-manual-test.md](docs/TODO/01-manual-test.md) | step 1: Xander's no-code listening test with macOS's aggregate device and a DAW |
-| [docs/TODO/02-latency-measurement.md](docs/TODO/02-latency-measurement.md) | step 2: the Python script that measures each speaker's latency over half an hour |
-| [docs/TODO/03-engine.md](docs/TODO/03-engine.md) | step 3: the realtime engine (calibration, lookahead, per-speaker effects, the DJ controls) |
-| [docs/TODO/04-control-room.md](docs/TODO/04-control-room.md) | **proposal, awaiting review and Xander's call**: a browser control room (add speakers, mic calibration, route a multichannel file, per-speaker controls) on a Python engine; would replace 02 and 03. Until accepted, 02 and 03 stand |
+| [docs/TODO/04-control-room.md](docs/TODO/04-control-room.md) | step 2, the MVP to build: the control room, a Rust engine plus a browser page (add speakers, mic calibration, route a multichannel file, per-speaker controls), embedded in WZRD later; its Bluetooth-only hardware session is the acceptance test |
 | `sim/` (`simulate.py` docstring; `configs/layout.toml` = room + speakers, the other configs = per-speaker sources and effect chains: pedalboard plugins plus tempo-synced `Tremolo` / `Gate` / `Sweep` read from the track's beat grid; `rotation_seconds` turns the whole scene around the speaker ring) | hearing a speaker setup on headphones: one track, one config → binaural FLAC, a no-effects reference and a dry multichannel file per speaker, in `../outputs/spatial/sim/` |
 | `variations.py` (docstring) | making other speakers' sources: SA3 audio-to-audio re-renders of a studio render (noise level × seed, its own conditioning, LoRA and CFG), beat-aligned with it, via `sa3lab/anarchy/headless.py` (GPU box when up), into `../outputs/spatial/variations/<name>/` |
 
@@ -37,13 +35,13 @@ The specs in `docs/TODO/` are **numbered in build order, and each one gates the 
 
 ## Repo layout
 
-`sim/` is the headphone simulator (own `uv` env; HRTF downloads into `../models/hrtf/`); `variations.py` makes SA3 variations (MLX venv). Planned: `measure/` (step 2, Python, `uv`) and the engine (step 3; its language and whether it lives here or in WZRD is an open decision in the spec).
+`sim/` is the headphone simulator (own `uv` env; HRTF downloads into `../models/hrtf/`); `variations.py` makes SA3 variations (MLX venv). Planned: `control/` (spec 04): a Rust engine library and server binary, plus `calibrate.py` (Python, `uv`) for the offline calibration analysis.
 
 ## Load-bearing rules
 
 1. **Sync target is ±5 ms at the listening position, not sample accuracy.** Sound travels 34 cm per millisecond, so head movement outweighs anything tighter, and each speaker plays different content. Don't spend complexity below that bar.
 2. **Bluetooth latency (150–350 ms per speaker) cannot be removed, only compensated.** Because the source is a file, each speaker's stream is sent early by its measured latency (lookahead). Live control changes on a Bluetooth speaker still arrive late; a design that needs instant response uses a wired speaker.
-3. **Measure before building.** No engine work until step 2's numbers exist: they decide whether one calibration per session is enough.
+3. **The hardware session is the acceptance test.** The MVP is built in one push, assuming latency problems are fixable (Xander's call); its soak run then decides whether one calibration per session is enough. Don't build drift tracking, resampling or a sync watchdog before those numbers exist.
 4. Measurement results go to `../outputs/spatial/<run>/` with a `context.md` (parent rule 6).
 
 ## Definition of done

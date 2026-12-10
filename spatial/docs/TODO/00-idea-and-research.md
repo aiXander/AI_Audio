@@ -16,7 +16,7 @@ Owns: why this project exists, what is known, the shape of the solution, and wha
 | Can a Mac play to three Bluetooth speakers at once? | Yes. Forum reports put the ceiling at about three; a fourth disconnects the third. Dropouts get more likely with each speaker. | Anecdotal, consistent |
 | Does macOS sync them? | An aggregate device with drift correction keeps them from drifting apart but leaves a fixed offset per speaker that the user cannot set. One report: an aggregate of Bluetooth speakers played only the first. | Anecdotal |
 | How late is Bluetooth? | 150–350 ms depending on codec and device (SBC ~275–310, AAC ~350–370 in published tests). | Measured, on phones and Linux |
-| Is that latency stable? | Between measurements it varies 25–45 ms on phones. **Nobody has published how one speaker's latency wanders within a session.** | Gap: spec 02 measures it |
+| Is that latency stable? | Between measurements it varies 25–45 ms on phones. **Nobody has published how one speaker's latency wanders within a session.** | Gap: spec 04's soak run measures it |
 | Wired inputs? | Hyperboom: aux and optical, both far lower latency. Bose Mini II: aux. Boom 3: none. | Vendor docs |
 | Existing tools? | Tutti (Mac app: per-device delay for a multi-output group, tuned by ear). Snapcast (time-synced network audio, a few ms, needs its own client per speaker). None sends different content per speaker with automatic calibration. | — |
 
@@ -60,7 +60,7 @@ The DSP and the language are not bottlenecks.
 
 ## Open decisions (Xander's)
 
-- **Engine home and language.** Agent recommendation: Rust, as a module of WZRD (`~/Documents/GitHub/Gigabrain/VJ/WZRD`) or sharing its MCP agent, so one agent drives projection and spatial audio in the performance. Alternative: standalone here. Decide when spec 03 starts.
+- **Engine home and language** — decided 2026-12-10: Rust, a standalone crate here that WZRD (`~/Documents/GitHub/Gigabrain/VJ/WZRD`) embeds later, so one agent drives projection and spatial audio in the performance. See [04](04-control-room.md).
 - **Buy a multichannel audio interface** to wire two speakers? Only worth deciding after spec 01 shows the idea is worth it.
 - **Relation to the DJ view in `sa3lab`:** a separate tool, or the output stage of that view.
 
@@ -69,5 +69,4 @@ The DSP and the language are not bottlenecks.
 | Step | Spec | Gate it answers |
 |---|---|---|
 | 1 | [01-manual-test.md](01-manual-test.md) | Is the soundscape exciting enough to build for? Do three Bluetooth streams hold up at all? |
-| 2 | [02-latency-measurement.md](02-latency-measurement.md) | Does each speaker's latency stay within ±5 ms over a session? |
-| 3 | [03-engine.md](03-engine.md) | The tool itself, shaped by both answers |
+| 2 | [04-control-room.md](04-control-room.md) | The MVP tool; its soak run answers: does each speaker's latency stay within ±5 ms over a session? |

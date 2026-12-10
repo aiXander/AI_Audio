@@ -2,7 +2,7 @@
 
 **Who:** Xander, by hand. An agent can prepare the audio files (the three versions) but cannot do the listening.
 **Gate:** is three-versions-on-three-speakers exciting enough to build software for, and do three Bluetooth streams from one Mac work at all?
-**Headphones first:** `sim/` renders each test of step 6 binaurally, so the "exciting or gimmick" half can be judged before the speakers are set up; the hardware half (three streams, drift) still needs this test or spec 02.
+**Headphones first:** `sim/` renders each test of step 6 binaurally, so the "exciting or gimmick" half can be judged before the speakers are set up; the hardware half (three streams, drift) still needs this test or spec 04's hardware session.
 
 **Headphone results so far (2026-12-04, one track: the starred jungle render; folders in `outputs/spatial/sim/`, each with a context.md):**
 - Xander: "pretty interesting", "very nice work". Strongest so far: the original in front with SA3 variations of it on the side speakers (`trio`, `trio-rotate`, `halo`, `halo-bloom` configs). Variations from `../variations.py` at noise 0.65–0.80: different enough to tell apart, still beat-aligned.
@@ -35,9 +35,9 @@ Headphones cannot test the spatial idea (two channels, no room). They answer one
 
 ## Known risk
 
-Some users report an aggregate of Bluetooth speakers plays only through the first one. If so, try two speakers. If it still fails, skip to spec 02: its script opens each speaker separately and can play three files with fixed delays, which replaces this test.
+Some users report an aggregate of Bluetooth speakers plays only through the first one. If so, try two speakers. If it still fails, skip to spec 04: its engine opens each speaker separately and plays a multichannel file with per-speaker delays, which replaces this test.
 
-## What to write down (at the top of spec 02 and 03)
+## What to write down (at the top of spec 04)
 
 - Exciting or gimmick? Which content type worked best (effects, stems, bass split)?
 - The three delay values, and whether the click was still aligned after twenty minutes.
