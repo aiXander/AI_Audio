@@ -348,8 +348,8 @@ function matrix() {
 function roomFoot() {
   const spin = S.doc.scene.spin || 0;
   const hasPlaced = placedSet().size > 0;
-  const spinSeg = h("div.ui-seg.spin", { title: hasPlaced ? "turn every placed source around you, one turn per this many beats (R toggles)" : "place a source in the room first" },
-    ...A.SPINS.map((b) => h("button" + (Math.abs(spin) === b ? ".on" : ""), { disabled: !hasPlaced && b !== 0, onclick: () => A.setSpin(b) }, b ? String(b) : "still")));
+  const spinSeg = h("div.ui-seg.spin", { title: "turn the sources around you, one turn per this many beats (R toggles)" + (hasPlaced ? "" : ". Sources not yet in the room are placed on the speaker they play from first.") },
+    ...A.SPINS.map((b) => h("button" + (Math.abs(spin) === b ? ".on" : ""), { onclick: () => A.setSpin(b) }, b ? String(b) : "still")));
   const dir = h("button.ui-btn.small", { title: "direction", disabled: !spin, onclick: A.reverseSpin, "aria-label": "reverse the spin" }, spin < 0 ? "↺" : "↻");
   const sn = S.doc.scene.snapshots || {};
   let morph;

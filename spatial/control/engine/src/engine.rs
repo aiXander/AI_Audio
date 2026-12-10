@@ -720,10 +720,12 @@ impl State {
                 .iter()
                 .filter(|(_, o)| o.enabled)
                 .map(|(n, _)| n);
+            // Pair first, then drop the placed: placing one group must not shift the others
+            // onto other speakers, or wake a group that had no speaker.
             groups
                 .iter()
-                .filter(|g| !placed(&g.0))
                 .zip(enabled)
+                .filter(|(g, _)| !placed(&g.0))
                 .map(|(g, o)| route(&g.0, o, 0.0))
                 .collect()
         } else {

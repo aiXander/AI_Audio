@@ -1,6 +1,6 @@
 // What a performer does, as document patches: the one place the screen and the APC mini (midi.js)
 // write through, so both play the same instrument. Reads S, writes with patch / patchSoon / put.
-import { S, patch, patchSoon, put, cmd, enabledOutputs, strip, toast } from "./store.js";
+import { S, patch, patchSoon, put, cmd, enabledOutputs, strip, routes, groups, toast } from "./store.js";
 
 const send = (p, soon) => (soon ? patchSoon : patch)(p);
 const setStrip = (name, p, soon) => send({ scene: { strips: { [name]: p } } }, soon);
@@ -105,10 +105,23 @@ export function fxLight(name, kind, beat) {
 
 // ---- the room ----
 export const SPINS = [0, 32, 16, 8, 4];
-/** Beats per turn; the sign keeps the direction. */
+/** Beats per turn; the sign keeps the direction. Spin turns placed sources only, so with none
+ *  placed it first places every routed source where it already plays: on its speaker (between
+ *  its speakers if it feeds several). The sound doesn't change until the room starts turning;
+ *  a source that feeds no speaker stays silent and unplaced. */
 export function setSpin(beats) {
   const dir = Math.sign(S.doc.scene.spin || 1) || 1;
-  patch({ scene: { spin: beats ? dir * beats : 0 } });
+  const p = { scene: { spin: beats ? dir * beats : 0 } };
+  if (beats && !Object.keys(S.doc.scene.objects || {}).length) {
+    const at = (n) => S.doc.rig.outputs[n]?.pos || S.tele?.outputs?.[n]?.pos;
+    const objects = {};
+    for (const g of groups()) {
+      const ps = routes().filter((r) => r.from === g.label).map((r) => at(r.to)).filter(Boolean);
+      if (ps.length) objects[g.label] = { pos: [0, 1].map((i) => r2(ps.reduce((a, q) => a + q[i], 0) / ps.length)), spread: 0.2 };
+    }
+    if (Object.keys(objects).length) Object.assign(p.scene, { objects, routes: (S.doc.scene.routes || []).filter((r) => !objects[r.from]) });
+  }
+  patch(p);
 }
 export const reverseSpin = () => patch({ scene: { spin: -(S.doc.scene.spin || 0) } });
 let lastSpin = 16;
