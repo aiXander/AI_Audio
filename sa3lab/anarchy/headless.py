@@ -12,7 +12,9 @@ library.py's `gen` regen block + `analysis` tempo block), so every tool reading
    (`_wire_handlers`: gen-block capture, uid naming, `persist.save`) before handing the
    built demo to us instead of starting a server;
 3. calls the wired `generate` handler once per job with the UI's default control values
-   (read off the components), only the prompt, seed and any `overrides` swapped in;
+   (read off the components), only the prompt, seed and any `overrides` swapped in
+   (keyed by control label; `"segments"` = the hidden segments box, a dict: strength curve
+   and/or `cond` anchors, as a sidecar's `gen.segments`);
 4. queues each render's tempo analysis the way the UI does (`library.read_label`) and
    waits for it to drain.
 
@@ -102,7 +104,11 @@ def run(out_dir: Path, jobs: list[Job], overrides: dict | None = None,
         defaults = [copy.deepcopy(getattr(c, "value", None)) for c in comps]
         labels = [getattr(c, "label", None) for c in comps]
         for k, v in (overrides or {}).items():
-            defaults[labels.index(k)] = v
+            if k == "segments":            # the hidden, unlabeled segments box: strength curve + cond
+                import segments
+                defaults[comps.index(segments.BOX)] = json.dumps(v)
+            else:
+                defaults[labels.index(k)] = v
         i_prompt, i_seed = labels.index("Prompt"), labels.index("Seed")
         print("[headless] control values:", flush=True)
         for lab, v in zip(labels, defaults):
