@@ -6,13 +6,18 @@
 //! back, so it is freed on the engine thread. The callback never allocates,
 //! locks or logs.
 //!
-//! Per output, in order (spec 04 *Engine rules*): routed groups summed →
-//! high-pass, low-pass, reverb → strip gain and mute → delay line `D` →
-//! identify burst → correction and master gain (`panic` zeroes it) →
+//! Per output, in order (spec 04 *Engine rules*): routed groups summed
+//! (placed groups panned, turning with the spin) → high-pass, low-pass →
+//! sweep → tremolo × gate → reverb → strip gain and mute → delay line `D`
+//! → identify burst → correction and master gain (`panic` zeroes it) →
 //! −1 dBFS limiter → −72 dBFS keep-alive → device channels.
+//!
+//! Everything before the delay reads the beat position of the source frame
+//! it is rendering, so the effects and the spin land on the beat at the
+//! listener on every speaker alike.
 
 use crate::dsp::{Biquad, Coefs, Freeverb, Limiter, Rng};
-use crate::session::{MAX_DELAY_MS, MAX_OUTPUTS_PER_DEVICE};
+use crate::session::{MAX_DELAY_MS, MAX_OUTPUTS_PER_DEVICE, MAX_PATTERN};
 use crate::source::Buffer;
 use cpal::traits::{DeviceTrait, StreamTrait};
 use std::sync::Arc;
@@ -61,6 +66,38 @@ impl Anchor {
     }
 }
 
+/// Beats at a source frame: `(frame / sr − beat0_s) · bpm / 60`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BeatClock {
+    pub bpm: f64,
+    pub beat0_s: f64,
+}
+
+impl Default for BeatClock {
+    fn default() -> Self {
+        BeatClock {
+            bpm: 120.0,
+            beat0_s: 0.0,
+        }
+    }
+}
+
+impl BeatClock {
+    #[inline]
+    pub fn beat_at(&self, frame: i64, sr: f64) -> f64 {
+        (frame as f64 / sr - self.beat0_s) * self.bpm / 60.0
+    }
+}
+
+/// A placed group: panned over the plan's `speakers` by distance.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pan {
+    pub pos: [f32; 2],
+    pub blur: f32,
+    /// This output's index in `StreamPlan::speakers`.
+    pub k: usize,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RoutePlan {
     pub src: usize,
@@ -68,6 +105,67 @@ pub struct RoutePlan {
     /// 1 = mono group, 2 = stereo.
     pub nch: usize,
     pub gain: f32,
+    pub pan: Option<Pan>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TremoloPlan {
+    pub beats: f64,
+    pub depth: f32,
+    /// In turns (0–1).
+    pub phase: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GatePlan {
+    pub steps: [bool; MAX_PATTERN],
+    pub len: usize,
+    pub step_beats: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SweepPlan {
+    pub beats: f64,
+    pub low_hz: f64,
+    pub high_hz: f64,
+    pub resonance: f32,
+    /// In turns (0–1).
+    pub phase: f64,
+}
+
+/// The strip's tempo-synced effects; `None` = off.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FxPlan {
+    pub tremolo: Option<TremoloPlan>,
+    pub gate: Option<GatePlan>,
+    pub sweep: Option<SweepPlan>,
+}
+
+impl TremoloPlan {
+    /// Level at `beat`: swells once per `beats`, full at phase 0.
+    #[inline]
+    pub fn gain(&self, beat: f64) -> f32 {
+        let c = (std::f64::consts::TAU * (beat / self.beats - self.phase)).cos() as f32;
+        1.0 - self.depth + self.depth * (0.5 + 0.5 * c)
+    }
+}
+
+impl GatePlan {
+    /// Open or shut at `beat` (before the 4 ms smoothing).
+    #[inline]
+    pub fn open(&self, beat: f64) -> bool {
+        let step = (beat / self.step_beats).floor() as i64;
+        self.steps[step.rem_euclid(self.len as i64) as usize]
+    }
+}
+
+impl SweepPlan {
+    /// Cutoff at `beat`: low → high → low once per `beats`, log scale.
+    #[inline]
+    pub fn cutoff(&self, beat: f64) -> f64 {
+        let c = (std::f64::consts::TAU * (beat / self.beats - self.phase)).cos();
+        self.low_hz * (self.high_hz / self.low_hz).powf(0.5 - 0.5 * c)
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -86,6 +184,7 @@ pub struct SlotPlan {
     pub post_gain: f32,
     /// A new value starts a one-second identify burst.
     pub identify: u64,
+    pub fx: FxPlan,
 }
 
 pub struct StreamPlan {
@@ -94,6 +193,11 @@ pub struct StreamPlan {
     pub panic: bool,
     pub sources: Vec<Arc<Buffer>>,
     pub slots: Vec<SlotPlan>,
+    pub clock: BeatClock,
+    /// Beats per turn of every placed group around the listener; 0 = still.
+    pub spin: f64,
+    /// Positions of every output that placed groups pan over (all devices).
+    pub speakers: Vec<[f32; 2]>,
 }
 
 impl StreamPlan {
@@ -104,6 +208,9 @@ impl StreamPlan {
             panic: false,
             sources: vec![],
             slots: vec![SlotPlan::default(); MAX_OUTPUTS_PER_DEVICE],
+            clock: BeatClock::default(),
+            spin: 0.0,
+            speakers: vec![],
         }
     }
 }
@@ -133,6 +240,11 @@ struct Slot {
     identify: u64,
     identify_left: usize,
     rng: Rng,
+    /// Smoothed gate level and its per-sample coefficient (4 ms).
+    gate: f32,
+    gate_k: f32,
+    /// Sweep's state-variable filter, per channel.
+    svf: [[f32; 2]; 2],
 }
 
 impl Slot {
@@ -154,6 +266,9 @@ impl Slot {
             identify: 0,
             identify_left: 0,
             rng: Rng::new(seed),
+            gate: 1.0,
+            gate_k: (1.0 - (-1.0 / (0.004 * sr)).exp()) as f32,
+            svf: [[0.0; 2]; 2],
         }
     }
 
@@ -170,6 +285,8 @@ impl Slot {
         self.route_key = [(usize::MAX, 0, 0); MAX_ROUTES];
         self.identify = p.identify;
         self.identify_left = 0;
+        self.gate = 1.0;
+        self.svf = [[0.0; 2]; 2];
     }
 }
 
@@ -195,12 +312,13 @@ struct Callback {
 }
 
 /// Sum the routes of one output at positions `pos..pos+n` into `out`
-/// (interleaved stereo), gains ramping linearly from `cur` to the plan's.
+/// (interleaved stereo), gains ramping linearly from `cur` to `to`.
 #[allow(clippy::too_many_arguments)]
 fn render(
     plan: &StreamPlan,
     sp: &SlotPlan,
     cur: &[f32; MAX_ROUTES],
+    to: &[f32; MAX_ROUTES],
     pos: i64,
     n: usize,
     playing: bool,
@@ -213,7 +331,7 @@ fn render(
     let a = &plan.anchor;
     for (k, r) in sp.routes.iter().enumerate().take(MAX_ROUTES) {
         let src = &plan.sources[r.src];
-        let (g0, g1) = (cur[k], r.gain);
+        let (g0, g1) = (cur[k], to[k]);
         for i in 0..n {
             let Some(f) = a.map(pos + i as i64).and_then(|p| src.frame_at(p)) else {
                 continue;
@@ -305,18 +423,32 @@ impl Callback {
         if slot.gen_ != sp.gen_ {
             slot.reset(sp);
         }
+        let playing = plan.anchor.playing;
+        let sr = plan.sr;
+        // The beat of this block's first frame (the source frame rendered).
+        let beat0 = plan.anchor.map(self.rh).map(|p| plan.clock.beat_at(p, sr));
+        let turns = match (beat0, plan.spin) {
+            (Some(b), s) if s != 0.0 => b / s,
+            _ => 0.0,
+        };
+        let mut to = [0f32; MAX_ROUTES];
         for (k, r) in sp.routes.iter().enumerate().take(MAX_ROUTES) {
+            to[k] = r.gain
+                * r.pan.map_or(1.0, |p| {
+                    let pos = crate::pan::rotate(p.pos, turns);
+                    crate::pan::dbap_one(pos, &plan.speakers, p.k, p.blur)
+                });
             let key = (r.src, r.ch[0], r.ch[1]);
             if slot.route_key[k] != key {
                 slot.route_key[k] = key;
-                slot.route_cur[k] = r.gain;
+                slot.route_cur[k] = to[k];
             }
         }
-        let playing = plan.anchor.playing;
         render(
             plan,
             sp,
             &slot.route_cur,
+            &to,
             self.rh,
             n,
             playing,
@@ -327,6 +459,7 @@ impl Callback {
                 plan,
                 sp,
                 &slot.route_cur,
+                &to,
                 self.xf_from,
                 n,
                 self.xf_old_playing,
@@ -340,9 +473,7 @@ impl Callback {
                 }
             }
         }
-        for (k, r) in sp.routes.iter().enumerate().take(MAX_ROUTES) {
-            slot.route_cur[k] = r.gain;
-        }
+        slot.route_cur = to;
         if sp.identify != slot.identify {
             slot.identify = sp.identify;
             slot.identify_left = plan.sr as usize;
@@ -356,11 +487,35 @@ impl Callback {
         let (d0, d1) = (slot.cur_delay.min(cap - 1), sp.delay_frames.min(cap - 1));
         let wet = sp.reverb;
         let fade = (0.005 * plan.sr) as usize;
+        let fx = sp.fx;
+        let per_frame = plan.clock.bpm / 60.0 / sr;
+        let mut svf = (0f32, 0f32, 0f32);
         let mut peak = 0f32;
         for i in 0..n {
             let t = i as f32 / n as f32;
             let pre = pre0 + (pre1 - pre0) * t;
             let post = post0 + (post1 - post0) * t;
+            let beat = beat0.map(|b| b + i as f64 * per_frame);
+            let mut level = 1f32;
+            if let Some(b) = beat {
+                if let Some(tr) = &fx.tremolo {
+                    level *= tr.gain(b);
+                }
+                if let Some(g) = &fx.gate {
+                    let target = if g.open(b) { 1.0 } else { 0.0 };
+                    slot.gate += (target - slot.gate) * slot.gate_k;
+                    level *= slot.gate;
+                }
+                if let Some(sw) = &fx.sweep
+                    && i % 16 == 0
+                {
+                    // Zavalishin's TPT state-variable filter, retuned every 16 frames.
+                    let g = (std::f64::consts::PI * sw.cutoff(b).min(0.45 * sr) / sr).tan() as f32;
+                    let k = 2.0 - 1.9 * sw.resonance;
+                    let a1 = 1.0 / (1.0 + g * (g + k));
+                    svf = (a1, g * a1, g * g * a1);
+                }
+            }
             let mut y = [0f32; 2];
             for (c, yc) in y.iter_mut().take(nch).enumerate() {
                 let mut x = self.new_buf[2 * i + c];
@@ -370,6 +525,17 @@ impl Callback {
                 if let Some(k) = &sp.lp {
                     x = slot.lp[c].tick(k, x);
                 }
+                if fx.sweep.is_some() && beat.is_some() {
+                    let [ic1, ic2] = &mut slot.svf[c];
+                    let (a1, a2, a3) = svf;
+                    let v3 = x - *ic2;
+                    let v1 = a1 * *ic1 + a2 * v3;
+                    let v2 = *ic2 + a2 * *ic1 + a3 * v3;
+                    *ic1 = 2.0 * v1 - *ic1;
+                    *ic2 = 2.0 * v2 - *ic2;
+                    x = v2;
+                }
+                x *= level;
                 let v = slot.verb[c].tick(x);
                 x = x * (1.0 - 0.5 * wet) + v * wet;
                 slot.delay[2 * slot.w + c] = x * pre;
@@ -543,5 +709,68 @@ impl DeviceStream {
         while let Ok((t, n)) = self.ts.pop() {
             self.fit.push(t, n, self.sr as f64);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effects_follow_the_beat_grid() {
+        // 120 bpm, beat 0 at 0.5 s into the source: one beat = 24000 frames.
+        let (sr, clock) = (
+            48000.0,
+            BeatClock {
+                bpm: 120.0,
+                beat0_s: 0.5,
+            },
+        );
+        let beat = |frame: i64| clock.beat_at(frame, sr);
+        assert_eq!(beat(24_000), 0.0);
+        assert_eq!(beat(48_000), 1.0);
+
+        // A gate "x..." of 16ths opens on the beat, shuts one 16th later,
+        // and opens again on the next beat; before beat 0 too.
+        let mut steps = [false; MAX_PATTERN];
+        steps[0] = true;
+        let gate = GatePlan {
+            steps,
+            len: 4,
+            step_beats: 0.25,
+        };
+        let sixteenth = 6000;
+        for b in [-1i64, 0, 1, 7] {
+            let f = 24_000 + b * 24_000;
+            assert!(gate.open(beat(f)), "open on beat {b}");
+            assert!(gate.open(beat(f + sixteenth - 1)));
+            assert!(
+                !gate.open(beat(f + sixteenth)),
+                "shut a 16th after beat {b}"
+            );
+            assert!(!gate.open(beat(f - 1)), "shut just before beat {b}");
+        }
+
+        // Tremolo over 4 beats at phase 120°: full a third of the way
+        // through the cycle (beat 4/3), silent half a cycle later.
+        let tr = TremoloPlan {
+            beats: 4.0,
+            depth: 1.0,
+            phase: 1.0 / 3.0,
+        };
+        let at = |b: f64| 24_000 + (b * 24_000.0).round() as i64;
+        assert!((tr.gain(beat(at(4.0 / 3.0))) - 1.0).abs() < 1e-3);
+        assert!(tr.gain(beat(at(4.0 / 3.0 + 2.0))) < 1e-3);
+
+        // Sweep: closed at its low end on the cycle start, open half-way.
+        let sw = SweepPlan {
+            beats: 16.0,
+            low_hz: 300.0,
+            high_hz: 12000.0,
+            resonance: 0.4,
+            phase: 0.0,
+        };
+        assert!((sw.cutoff(beat(at(0.0))) - 300.0).abs() < 1e-6);
+        assert!((sw.cutoff(beat(at(8.0))) - 12000.0).abs() < 1e-6);
     }
 }

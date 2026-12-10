@@ -27,6 +27,8 @@ pub struct Buffer {
     /// Generators loop forever; files end.
     pub looped: bool,
     pub groups: Vec<GroupInfo>,
+    /// The beat grid of the first file (none for generators).
+    pub grid: Option<crate::beat::Grid>,
     data: Vec<f32>,
 }
 
@@ -56,6 +58,57 @@ impl Buffer {
 #[serde(default)]
 struct Manifest {
     groups: Vec<Group>,
+    bpm: Option<f64>,
+    /// Seconds to the first beat.
+    beat_offset: Option<f64>,
+}
+
+fn manifest(path: &str) -> Option<Manifest> {
+    let m = Path::new(path).with_extension("spatial.json");
+    serde_json::from_str(&std::fs::read_to_string(m).ok()?).ok()
+}
+
+/// The tempo the studio measured, from a render's sidecar (`<file>.json`:
+/// `analysis.tempo.bpm`, or `analysis.beatgrid.bpm`).
+fn sidecar_bpm(path: &str) -> Option<f64> {
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(format!("{path}.json")).ok()?).ok()?;
+    let a = &v["analysis"];
+    a["tempo"]["bpm"]
+        .as_f64()
+        .or(a["beatgrid"]["bpm"].as_f64())
+        .filter(|b| (20.0..=400.0).contains(b))
+}
+
+/// Manifest grid as written; else the sidecar's tempo with the phase
+/// detected; else both detected.
+fn grid_of(path: &str, data: &[f32], channels: usize, sr: u32) -> Option<crate::beat::Grid> {
+    let grid = |bpm, beat0_s, from: &str| crate::beat::Grid {
+        bpm,
+        beat0_s,
+        from: from.into(),
+    };
+    let m = manifest(path).unwrap_or_default();
+    if let Some(bpm) = m.bpm.filter(|b| (20.0..=400.0).contains(b)) {
+        return Some(match m.beat_offset {
+            Some(o) => grid(bpm, o, "manifest"),
+            None => {
+                let (_, p) = crate::beat::detect(data, channels, sr as f64, Some(bpm))?;
+                grid(bpm, p, "manifest")
+            }
+        });
+    }
+    let hint = sidecar_bpm(path);
+    let (bpm, p) = crate::beat::detect(data, channels, sr as f64, hint)?;
+    Some(grid(
+        bpm,
+        p,
+        if hint.is_some() {
+            "sidecar"
+        } else {
+            "detected"
+        },
+    ))
 }
 
 /// Build a source. Slow for files (decode); call off the audio threads.
@@ -133,11 +186,13 @@ fn file_stack(files: &[String], sr: u32) -> Result<Buffer, String> {
         let groups = manifest_groups(path, 0).unwrap_or_else(|| pairs(&stem(path), 0, *c));
         let (channels, data) = (*c, std::mem::take(d));
         let frames = data.len() / channels;
+        let grid = grid_of(path, &data, channels, sr);
         return Ok(Buffer {
             channels,
             frames,
             looped: false,
             groups,
+            grid,
             data,
         });
     }
@@ -145,6 +200,7 @@ fn file_stack(files: &[String], sr: u32) -> Result<Buffer, String> {
     let frames = decoded.iter().map(|(c, d)| d.len() / c).max().unwrap_or(0);
     let mut data = vec![0f32; channels * frames];
     let mut groups = vec![];
+    let grid = grid_of(&files[0], &decoded[0].1, decoded[0].0, sr);
     let mut first = 0;
     for (path, (c, d)) in files.iter().zip(&decoded) {
         for (i, frame) in d.chunks_exact(*c).enumerate() {
@@ -159,6 +215,7 @@ fn file_stack(files: &[String], sr: u32) -> Result<Buffer, String> {
         frames,
         looped: false,
         groups,
+        grid,
         data,
     })
 }
@@ -170,8 +227,7 @@ fn stem(path: &str) -> String {
 }
 
 fn manifest_groups(path: &str, first: usize) -> Option<Vec<GroupInfo>> {
-    let m = Path::new(path).with_extension("spatial.json");
-    let m: Manifest = serde_json::from_str(&std::fs::read_to_string(m).ok()?).ok()?;
+    let m = manifest(path).filter(|m| !m.groups.is_empty())?;
     Some(
         m.groups
             .into_iter()
@@ -306,6 +362,7 @@ fn generator(kind: &str, spec: &SourceSpec, sr: u32) -> Result<Buffer, String> {
         frames,
         looped: true,
         groups: pairs(kind, 0, channels),
+        grid: None,
         data,
     })
 }

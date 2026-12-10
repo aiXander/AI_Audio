@@ -8,16 +8,19 @@
 //! the [`Telemetry`] receiver. Edit the document with [`merge_patch`] and
 //! validate it with [`Session::from_value`].
 
+pub mod beat;
 pub mod clock;
 pub mod devices;
 pub mod dsp;
 mod engine;
 pub mod mic;
+pub mod pan;
 pub mod session;
 pub mod source;
 pub mod stream;
 
 pub use engine::{
-    Command, Engine, MeasureSpec, MeasureTelemetry, OutputTelemetry, SourceTelemetry, Telemetry,
+    Command, Engine, Feed, MeasureSpec, MeasureTelemetry, OutputTelemetry, SourceTelemetry,
+    Telemetry,
 };
 pub use session::{Alignment, Session, alignment, merge_patch};

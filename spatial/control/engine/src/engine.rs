@@ -5,13 +5,18 @@
 //! decoded sources and the transport anchor, and converges the streams on
 //! each new document.
 
+use crate::beat::Grid;
 use crate::clock::now_ns;
 use crate::devices;
 use crate::dsp::{Coefs, db};
 use crate::mic::{self, Gap, MicStream, Recording, Segment};
-use crate::session::{Route, Session, SourceSpec, Transport, alignment};
+use crate::pan;
+use crate::session::{Fx, Session, SourceSpec, Transport, alignment};
 use crate::source::{self, Buffer, GroupInfo};
-use crate::stream::{Anchor, DeviceStream, RoutePlan, SlotPlan, StreamPlan};
+use crate::stream::{
+    Anchor, BeatClock, DeviceStream, FxPlan, GatePlan, Pan, RoutePlan, SlotPlan, StreamPlan,
+    SweepPlan, TremoloPlan,
+};
 use indexmap::IndexMap;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -82,6 +87,22 @@ pub struct OutputTelemetry {
     pub stream_epoch: Option<u64>,
     /// The calibration was taken on an older stream.
     pub stale: bool,
+    /// Where it stands (its `pos`, or the default ring), metres.
+    pub pos: [f64; 2],
+}
+
+/// One group feeding one output: an explicit or automatic route, or a
+/// placed group's share (`panned`, gain at its unspun position).
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Feed {
+    pub from: String,
+    pub to: String,
+    pub gain_db: f64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub panned: bool,
+    /// Position and blur of a placed group.
+    #[serde(skip)]
+    pan: Option<([f64; 2], f64)>,
 }
 
 /// The last (or running) "Measure gap".
@@ -120,8 +141,11 @@ pub struct Telemetry {
     pub duration_s: Option<f64>,
     pub outputs: IndexMap<String, OutputTelemetry>,
     pub sources: Vec<SourceTelemetry>,
-    /// The routes in effect (the scene's, or the automatic pairing).
-    pub routes: Vec<Route>,
+    /// The routes in effect: the scene's (or the automatic pairing) for
+    /// unplaced groups, the panned shares of placed ones.
+    pub routes: Vec<Feed>,
+    /// The beat grid the effects and the spin follow (`None` = 120 bpm from 0).
+    pub grid: Option<Grid>,
     /// Microphone peak, dBFS, while it is open.
     pub mic: Option<f64>,
     /// Sync click tempo while it plays.
@@ -668,7 +692,7 @@ impl State {
     }
 
     /// Ready sources, every group they offer, and the routes in effect.
-    fn routing(&self) -> (Vec<Arc<Buffer>>, Vec<ResolvedGroup>, Vec<Route>) {
+    fn routing(&self) -> (Vec<Arc<Buffer>>, Vec<ResolvedGroup>, Vec<Feed>) {
         let mut bufs = vec![];
         let mut groups = vec![];
         for s in &self.sources {
@@ -680,7 +704,15 @@ impl State {
             }
         }
         let scene = &self.session.scene;
-        let routes = if scene.routes.is_empty() {
+        let placed = |label: &str| scene.objects.contains_key(label);
+        let route = |from: &str, to: &str, gain_db| Feed {
+            from: from.into(),
+            to: to.into(),
+            gain_db,
+            panned: false,
+            pan: None,
+        };
+        let mut routes: Vec<Feed> = if scene.routes.is_empty() {
             let enabled = self
                 .session
                 .rig
@@ -690,17 +722,70 @@ impl State {
                 .map(|(n, _)| n);
             groups
                 .iter()
+                .filter(|g| !placed(&g.0))
                 .zip(enabled)
-                .map(|(g, o)| Route {
-                    from: g.0.clone(),
-                    to: o.clone(),
-                    gain_db: 0.0,
-                })
+                .map(|(g, o)| route(&g.0, o, 0.0))
                 .collect()
         } else {
-            scene.routes.clone()
+            scene
+                .routes
+                .iter()
+                .filter(|r| !placed(&r.from))
+                .map(|r| route(&r.from, &r.to, r.gain_db))
+                .collect()
         };
+        let live = self.pan_outputs();
+        let spk: Vec<[f64; 2]> = live.iter().map(|x| x.1).collect();
+        for (label, ob) in &scene.objects {
+            if !groups.iter().any(|g| &g.0 == label) {
+                continue;
+            }
+            let b = pan::blur(ob.spread);
+            for ((name, _), g) in live.iter().zip(pan::dbap(ob.pos, &spk, b)) {
+                routes.push(Feed {
+                    gain_db: (200.0 * g.max(1e-6).log10()).round() / 10.0,
+                    panned: true,
+                    pan: Some((ob.pos, b)),
+                    ..route(label, name, 0.0)
+                });
+            }
+        }
         (bufs, groups, routes)
+    }
+
+    /// The outputs placed groups pan over, with their positions: enabled,
+    /// with a running stream that has their channels. A speaker that drops
+    /// out leaves the panning to the others.
+    fn pan_outputs(&self) -> Vec<(String, [f64; 2])> {
+        let pos = pan::positions(&self.session.rig);
+        self.session
+            .rig
+            .outputs
+            .iter()
+            .filter(|(_, o)| {
+                o.enabled
+                    && self
+                        .streams
+                        .get(&o.device)
+                        .is_some_and(|ds| o.channels.iter().all(|&c| (c as usize) < ds.channels))
+            })
+            .map(|(n, _)| (n.clone(), pos[n]))
+            .collect()
+    }
+
+    /// The scene's tap tempo, else the first source's own grid.
+    fn grid(&self) -> Option<Grid> {
+        if let Some(t) = &self.session.scene.tempo {
+            return Some(Grid {
+                bpm: t.bpm,
+                beat0_s: t.beat0_s,
+                from: "scene".into(),
+            });
+        }
+        self.sources.iter().find_map(|s| match &s.state {
+            SourceState::Ready(b) => b.grid.clone(),
+            _ => None,
+        })
     }
 
     fn push_plans(&mut self) {
@@ -714,11 +799,23 @@ impl State {
             .iter()
             .any(|(n, o)| o.enabled && scene.strips.get(n).is_some_and(|s| s.solo));
         let measuring = self.measure.as_ref().and_then(|m| m.order.get(m.k));
+        let live: Vec<String> = self.pan_outputs().into_iter().map(|x| x.0).collect();
+        let speakers: Vec<[f32; 2]> = {
+            let pos = pan::positions(rig);
+            live.iter().map(|n| pos[n].map(|x| x as f32)).collect()
+        };
+        let clock = self.grid().map_or_else(BeatClock::default, |g| BeatClock {
+            bpm: g.bpm,
+            beat0_s: g.beat0_s,
+        });
         let click = self.click.as_ref();
         for (dev, ds) in self.streams.iter_mut() {
             let mut plan = StreamPlan::silent(sr);
             plan.anchor = click.map_or(self.anchor, |c| c.anchor);
             plan.panic = self.panic;
+            plan.clock = clock;
+            plan.spin = scene.spin;
+            plan.speakers = speakers.clone();
             plan.sources = match click {
                 Some(c) => vec![c.buf.clone()],
                 None => bufs.clone(),
@@ -763,11 +860,24 @@ impl State {
                     .filter(|r| &r.to == name)
                     .filter_map(|r| {
                         let (_, src, ch) = groups.iter().find(|g| g.0 == r.from)?;
+                        let pan = match r.pan {
+                            Some((p, blur)) => Some(Pan {
+                                pos: p.map(|x| x as f32),
+                                blur: blur as f32,
+                                k: live.iter().position(|n| n == name)?,
+                            }),
+                            None => None,
+                        };
                         Some(RoutePlan {
                             src: *src,
                             ch: [ch[0], *ch.last().unwrap()],
                             nch: ch.len(),
-                            gain: db(r.gain_db) as f32,
+                            gain: if pan.is_some() {
+                                1.0
+                            } else {
+                                db(r.gain_db) as f32
+                            },
+                            pan,
                         })
                     })
                     .collect();
@@ -779,6 +889,7 @@ impl State {
                         ch: [0, 0],
                         nch: 1,
                         gain: 1.0,
+                        pan: None,
                     }];
                     strip = crate::session::Strip {
                         mute: strip.mute,
@@ -808,6 +919,7 @@ impl State {
                         .round() as usize,
                     post_gain: db(cal_db + o.trim_db + scene.master_db) as f32,
                     identify: self.identify.get(name).copied().unwrap_or(0),
+                    fx: fx_plan(&strip.fx),
                 };
             }
             ds.send(Arc::new(plan));
@@ -834,6 +946,7 @@ impl State {
             pos %= l as f64;
         }
         let align = alignment(&self.session.rig);
+        let positions = pan::positions(&self.session.rig);
         let mut outputs = IndexMap::new();
         for (name, o) in &self.session.rig.outputs {
             let mut t = OutputTelemetry {
@@ -880,6 +993,7 @@ impl State {
                 }
             }
             t.delay_ms = align.delay_ms.get(name).copied();
+            t.pos = positions[name];
             outputs.insert(name.clone(), t);
         }
         let sources = self
@@ -921,6 +1035,7 @@ impl State {
             outputs,
             sources,
             routes: self.routing().2,
+            grid: self.grid(),
             mic: self
                 .measure
                 .as_ref()
@@ -942,6 +1057,34 @@ impl State {
                 None => self.last_measure.clone(),
             },
         }
+    }
+}
+
+/// The callback's form of a strip's effects (only those switched on).
+fn fx_plan(fx: &Fx) -> FxPlan {
+    let gate = &fx.gate;
+    let mut steps = [false; crate::session::MAX_PATTERN];
+    for (s, c) in steps.iter_mut().zip(gate.pattern.chars()) {
+        *s = c == 'x' || c == 'X';
+    }
+    FxPlan {
+        tremolo: fx.tremolo.on.then_some(TremoloPlan {
+            beats: fx.tremolo.beats,
+            depth: fx.tremolo.depth as f32,
+            phase: fx.tremolo.phase_deg / 360.0,
+        }),
+        gate: gate.on.then_some(GatePlan {
+            steps,
+            len: gate.pattern.chars().count().max(1),
+            step_beats: gate.step_beats,
+        }),
+        sweep: fx.sweep.on.then_some(SweepPlan {
+            beats: fx.sweep.beats,
+            low_hz: fx.sweep.low_hz,
+            high_hz: fx.sweep.high_hz,
+            resonance: fx.sweep.resonance as f32,
+            phase: fx.sweep.phase_deg / 360.0,
+        }),
     }
 }
 

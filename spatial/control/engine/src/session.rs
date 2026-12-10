@@ -66,6 +66,9 @@ pub struct Output {
     /// Manual offset on top of calibration: + plays this output later.
     pub trim_ms: f64,
     pub trim_db: f64,
+    /// Where it stands, metres from the listener: x to the right, y to the
+    /// front. `None` = on the default ring ([`crate::pan::positions`]).
+    pub pos: Option<[f64; 2]>,
 }
 
 impl Default for Output {
@@ -78,6 +81,7 @@ impl Default for Output {
             calibration: None,
             trim_ms: 0.0,
             trim_db: 0.0,
+            pos: None,
         }
     }
 }
@@ -106,6 +110,15 @@ pub struct Scene {
     /// Keyed by output name; a missing strip is the default strip.
     pub strips: IndexMap<String, Strip>,
     pub master_db: f64,
+    /// Groups placed in the room, keyed by group label: such a group is
+    /// panned over every enabled output by distance ([`crate::pan::dbap`])
+    /// and its explicit routes are ignored.
+    pub objects: IndexMap<String, Object>,
+    /// Turn every placed group around the listener, one turn per this many
+    /// beats; negative = counter-clockwise, 0 = still.
+    pub spin: f64,
+    /// Hand-set beat grid (tap tempo); `None` = the source's own grid.
+    pub tempo: Option<Tempo>,
 }
 
 impl Default for Scene {
@@ -116,6 +129,9 @@ impl Default for Scene {
             strips: IndexMap::new(),
             // Low for safety; run near 0 dB with the speakers turned down.
             master_db: -18.0,
+            objects: IndexMap::new(),
+            spin: 0.0,
+            tempo: None,
         }
     }
 }
@@ -164,7 +180,115 @@ pub struct Strip {
     pub lp_hz: Option<f64>,
     /// Wet amount, 0–1.
     pub reverb: f64,
+    /// Beat-synced performance effects.
+    pub fx: Fx,
 }
+
+/// A group placed on the room map.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Object {
+    /// Metres from the listener: x right, y front.
+    pub pos: [f64; 2],
+    /// 0 = focused on the nearest speaker, 1 = the whole room.
+    pub spread: f64,
+}
+
+impl Default for Object {
+    fn default() -> Self {
+        Object {
+            pos: [0.0, 0.0],
+            spread: 0.2,
+        }
+    }
+}
+
+/// A beat grid: `bpm`, and where beat 0 falls in the source (seconds).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Tempo {
+    pub bpm: f64,
+    pub beat0_s: f64,
+}
+
+/// The tempo-synced effects of one strip (ports of `sim/`'s). Each keeps its
+/// settings while off, so a pad toggles `on` only.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Fx {
+    pub tremolo: Tremolo,
+    pub gate: Gate,
+    pub sweep: Sweep,
+}
+
+/// Level swells once per `beats`; phases 0/120/240 on three speakers circle.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Tremolo {
+    pub on: bool,
+    pub beats: f64,
+    pub depth: f64,
+    pub phase_deg: f64,
+}
+
+impl Default for Tremolo {
+    fn default() -> Self {
+        Tremolo {
+            on: false,
+            beats: 4.0,
+            depth: 1.0,
+            phase_deg: 0.0,
+        }
+    }
+}
+
+/// A step sequencer on the level: `x` on, `.` off, one step per `step_beats`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Gate {
+    pub on: bool,
+    pub pattern: String,
+    pub step_beats: f64,
+}
+
+impl Default for Gate {
+    fn default() -> Self {
+        Gate {
+            on: false,
+            pattern: "x..x..x...x..x..".into(),
+            step_beats: 0.25,
+        }
+    }
+}
+
+/// A resonant low-pass opening and closing once per `beats` (log scale).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Sweep {
+    pub on: bool,
+    pub beats: f64,
+    pub low_hz: f64,
+    pub high_hz: f64,
+    /// 0–1.
+    pub resonance: f64,
+    pub phase_deg: f64,
+}
+
+impl Default for Sweep {
+    fn default() -> Self {
+        Sweep {
+            on: false,
+            beats: 16.0,
+            low_hz: 300.0,
+            high_hz: 12000.0,
+            resonance: 0.4,
+            phase_deg: 0.0,
+        }
+    }
+}
+
+/// Longest gate pattern.
+pub const MAX_PATTERN: usize = 64;
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
@@ -237,6 +361,9 @@ impl Session {
                 return Err(format!("{at}.kind {k:?} is not one of {KINDS:?}"));
             }
             finite(&at, "trim_ms", o.trim_ms)?;
+            if let Some(p) = o.pos {
+                position(&at, p)?;
+            }
             finite(&at, "trim_db", o.trim_db)?;
             if let Some(c) = &o.calibration {
                 finite(&at, "calibration.latency_ms", c.latency_ms)?;
@@ -324,12 +451,66 @@ impl Session {
             if !(0.0..=1.0).contains(&st.reverb) {
                 return Err(format!("{at}.reverb out of range 0–1"));
             }
+            let fx = &st.fx;
+            let beats = |k: &str, b: f64| {
+                if (1.0 / 64.0..=256.0).contains(&b) {
+                    Ok(())
+                } else {
+                    Err(format!("{at}.fx.{k} out of range 1/64–256 beats"))
+                }
+            };
+            beats("tremolo.beats", fx.tremolo.beats)?;
+            beats("gate.step_beats", fx.gate.step_beats)?;
+            beats("sweep.beats", fx.sweep.beats)?;
+            if !(0.0..=1.0).contains(&fx.tremolo.depth)
+                || !(0.0..=1.0).contains(&fx.sweep.resonance)
+            {
+                return Err(format!("{at}.fx: depth and resonance are 0–1"));
+            }
+            finite(&at, "fx.tremolo.phase_deg", fx.tremolo.phase_deg)?;
+            finite(&at, "fx.sweep.phase_deg", fx.sweep.phase_deg)?;
+            let p = &fx.gate.pattern;
+            if p.is_empty() || p.len() > MAX_PATTERN || !p.chars().all(|c| "xX.".contains(c)) {
+                return Err(format!(
+                    "{at}.fx.gate.pattern: 1–{MAX_PATTERN} steps of 'x' (on) and '.' (off)"
+                ));
+            }
+            let (lo, hi) = (fx.sweep.low_hz, fx.sweep.high_hz);
+            if !(20.0..=20_000.0).contains(&lo) || !(20.0..=20_000.0).contains(&hi) || lo >= hi {
+                return Err(format!("{at}.fx.sweep: 20 ≤ low_hz < high_hz ≤ 20000"));
+            }
+        }
+        for (label, ob) in &s.objects {
+            let at = format!("scene.objects.{label}");
+            position(&at, ob.pos)?;
+            if !(0.0..=1.0).contains(&ob.spread) {
+                return Err(format!("{at}.spread out of range 0–1"));
+            }
+        }
+        finite("scene", "spin", s.spin)?;
+        if s.spin != 0.0 && !(1.0..=256.0).contains(&s.spin.abs()) {
+            return Err("scene.spin: 0 (still) or 1–256 beats per turn".into());
+        }
+        if let Some(t) = &s.tempo {
+            if !(20.0..=400.0).contains(&t.bpm) {
+                return Err("scene.tempo.bpm out of range 20–400".into());
+            }
+            finite("scene.tempo", "beat0_s", t.beat0_s)?;
         }
         finite("transport", "pos_s", self.transport.pos_s)?;
         if self.transport.pos_s < 0.0 {
             return Err("transport.pos_s must be ≥ 0".into());
         }
         Ok(())
+    }
+}
+
+/// A room position: finite and within 50 m of the listener.
+fn position(at: &str, p: [f64; 2]) -> Result<(), String> {
+    if p.iter().all(|x| x.is_finite() && x.abs() <= 50.0) {
+        Ok(())
+    } else {
+        Err(format!("{at}.pos must be two finite numbers within ±50 m"))
     }
 }
 
