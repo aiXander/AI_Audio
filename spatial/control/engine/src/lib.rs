@@ -12,9 +12,12 @@ pub mod clock;
 pub mod devices;
 pub mod dsp;
 mod engine;
+pub mod mic;
 pub mod session;
 pub mod source;
 pub mod stream;
 
-pub use engine::{Command, Engine, OutputTelemetry, SourceTelemetry, Telemetry};
+pub use engine::{
+    Command, Engine, MeasureSpec, MeasureTelemetry, OutputTelemetry, SourceTelemetry, Telemetry,
+};
 pub use session::{Alignment, Session, alignment, merge_patch};

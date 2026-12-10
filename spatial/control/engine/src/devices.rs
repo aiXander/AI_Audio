@@ -74,6 +74,14 @@ pub fn find_output(name: &str) -> Option<cpal::Device> {
         .find(|d| device_name(d) == name)
 }
 
+/// The input device with exactly this name.
+pub fn find_input(name: &str) -> Option<cpal::Device> {
+    cpal::default_host()
+        .input_devices()
+        .ok()?
+        .find(|d| device_name(d) == name)
+}
+
 /// (device name, kind) for every CoreAudio device.
 #[cfg(target_os = "macos")]
 fn transport_kinds() -> Vec<(String, &'static str)> {

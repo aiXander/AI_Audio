@@ -114,7 +114,8 @@ impl Default for Scene {
             sources: vec![],
             routes: vec![],
             strips: IndexMap::new(),
-            master_db: -12.0,
+            // Low for safety; run near 0 dB with the speakers turned down.
+            master_db: -18.0,
         }
     }
 }
@@ -132,7 +133,8 @@ pub struct SourceSpec {
     pub bpm: Option<f64>,
     /// Generator peak level (default −18 dBFS).
     pub level_db: Option<f64>,
-    /// Overrides the manifest / pair-in-order groups.
+    /// Overrides the manifest / pair-in-order groups. Not part of the
+    /// decode: changing it (splitting a stereo group) never reloads a file.
     pub groups: Option<Vec<Group>>,
 }
 
@@ -412,7 +414,7 @@ mod tests {
         assert_eq!(doc["page"]["tab"], json!(2));
         let s = Session::from_value(&doc).unwrap();
         assert_eq!(s.rig.outputs["A"].device, "BlackHole 2ch");
-        assert_eq!(s.scene.master_db, -12.0);
+        assert_eq!(s.scene.master_db, -18.0);
         // A patch that breaks validation is caught by the parser.
         let mut bad = doc.clone();
         merge_patch(

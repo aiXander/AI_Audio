@@ -1,7 +1,10 @@
 //! `spatial-control`: the control room's local server (spec 04 *Protocols*).
-//! Binds 127.0.0.1:7862. `GET/PATCH /api/state`, `POST /api/cmd/<name>`,
-//! `GET /api/devices`, `GET /api/files?dir=`, and `/ws` (the same patches
-//! and commands in, `state` + `telemetry` out). A request whose `Host` isn't
+//! Binds 127.0.0.1:7862. The page at `/` (files from `page/`, the studio's
+//! UI kit at `/sa3/ui/`, both read per request: no build step, no restart
+//! for a page edit). `GET/PATCH /api/state`, `POST /api/cmd/<name>`,
+//! `GET /api/devices`, `GET /api/files?dir=`, `GET /api/scenes`,
+//! `GET /api/overview?n=`, and `/ws` (the same patches and commands in,
+//! `state` + `telemetry` out). A request whose `Host` isn't
 //! this server, and any mutating call or WebSocket from a foreign `Origin`,
 //! is refused: otherwise any web page open in the browser could drive the
 //! speakers.
@@ -14,11 +17,11 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{Method, StatusCode, header};
 use axum::middleware::{self, Next};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{Value, json};
-use spatial_engine::Engine;
+use spatial_engine::{Command, Engine};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
@@ -71,6 +74,19 @@ async fn cmd(State(app): State<Shared>, Path(name): Path<String>, body: Bytes) -
     }
 }
 
+/// `curl …/cmd/pause` without `-X POST` or `-d` is a GET: say so instead of
+/// an empty 405 that reads as "ignored". Commands never run on GET (a
+/// foreign page could fire one with an `<img>`).
+async fn cmd_get(Path(name): Path<String>) -> Response {
+    (
+        StatusCode::METHOD_NOT_ALLOWED,
+        Json(
+            json!({"error": format!("{name}: commands are POST (curl -X POST …/api/cmd/{name})")}),
+        ),
+    )
+        .into_response()
+}
+
 async fn devices() -> Response {
     Json(
         tokio::task::spawn_blocking(Engine::devices)
@@ -94,10 +110,62 @@ async fn telemetry(State(app): State<Shared>) -> Response {
     .into_response()
 }
 
-async fn page() -> Html<&'static str> {
-    Html(
-        "<!doctype html><title>spatial-control</title><p>spatial-control: phase 1, driven by curl (spatial/docs/reference/control-room.md). The page arrives in phase 3.</p>",
-    )
+async fn scenes(State(app): State<Shared>) -> Response {
+    Json(app.scenes()).into_response()
+}
+
+async fn overview(State(app): State<Shared>, Query(q): Query<HashMap<String, String>>) -> Response {
+    let n = q.get("n").and_then(|n| n.parse().ok()).unwrap_or(800);
+    blocking(move || {
+        app.engine
+            .command(Command::Overview(n))
+            .map_err(|e| (500, e))
+    })
+    .await
+}
+
+/// A file under `root`, read now (edits show on reload). Never outside it.
+fn serve(root: &std::path::Path, rel: &str) -> Response {
+    let found = root.canonicalize().ok().and_then(|r| {
+        let p = r.join(rel).canonicalize().ok()?;
+        (p.starts_with(&r) && p.is_file()).then_some(p)
+    });
+    let Some(p) = found else {
+        return (StatusCode::NOT_FOUND, "not found").into_response();
+    };
+    let ct = match p.extension().and_then(|e| e.to_str()).unwrap_or("") {
+        "html" => "text/html; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "json" => "application/json",
+        "png" => "image/png",
+        "woff2" => "font/woff2",
+        _ => "application/octet-stream",
+    };
+    match std::fs::read(&p) {
+        Ok(b) => (
+            [
+                (header::CONTENT_TYPE, ct),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            b,
+        )
+            .into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+async fn index(State(app): State<Shared>) -> Response {
+    serve(&app.paths.page, "index.html")
+}
+
+async fn page_file(State(app): State<Shared>, Path(p): Path<String>) -> Response {
+    serve(&app.paths.page, &p)
+}
+
+async fn kit_file(State(app): State<Shared>, Path(p): Path<String>) -> Response {
+    serve(&app.paths.kit, &p)
 }
 
 async fn ws(State(app): State<Shared>, up: WebSocketUpgrade) -> Response {
@@ -191,6 +259,7 @@ async fn main() {
     let mut port: u16 = 7862;
     let control = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut root = control.join("../..");
+    let mut state = control.join("state");
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -201,19 +270,24 @@ async fn main() {
                     .expect("--port <n>")
             }
             "--root" => root = args.next().expect("--root <AI_Audio dir>").into(),
+            // A test instance keeps its rig away from the live one.
+            "--state" => state = args.next().expect("--state <dir for rig.json>").into(),
             _ => {
-                eprintln!("usage: spatial-control [--port 7862] [--root <AI_Audio dir>]");
+                eprintln!(
+                    "usage: spatial-control [--port 7862] [--root <AI_Audio dir>] [--state <dir>]"
+                );
                 std::process::exit(2);
             }
         }
     }
     let root = root.canonicalize().expect("repo root");
+    let control = control.canonicalize().expect("control dir");
     let paths = Paths {
-        rig: control
-            .canonicalize()
-            .expect("control dir")
-            .join("state/rig.json"),
+        rig: state.join("rig.json"),
         scenes: root.join("outputs/spatial/scenes"),
+        measure: root.join("outputs/spatial/measure"),
+        page: control.join("page"),
+        kit: root.join("sa3lab/ui"),
         root,
     };
     let doc = App::initial_doc(&paths);
@@ -236,10 +310,14 @@ async fn main() {
     });
 
     let router = Router::new()
-        .route("/", get(page))
+        .route("/", get(index))
+        .route("/page/{*path}", get(page_file))
+        .route("/sa3/ui/{*path}", get(kit_file))
+        .route("/api/scenes", get(scenes))
+        .route("/api/overview", get(overview))
         .route("/ws", get(ws))
         .route("/api/state", get(get_state).patch(patch_state))
-        .route("/api/cmd/{name}", post(cmd))
+        .route("/api/cmd/{name}", post(cmd).get(cmd_get))
         .route("/api/devices", get(devices))
         .route("/api/files", get(files))
         .route("/api/telemetry", get(telemetry))

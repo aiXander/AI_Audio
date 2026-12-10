@@ -4,7 +4,7 @@
 
 Turn a single audio track into a **spatial soundscape on ordinary Bluetooth speakers**: render several versions of the track (stems, filtered or reverbed copies, SA3 variations), send each version to a different speaker placed around the listener, and keep the speakers in sync by measuring them with the Mac's microphone. The end goal is a tool Xander can **DJ live** with: effects and routing per speaker, played as an instrument. It serves the repo's north star (an hour of original music performed live, see [../CLAUDE.md](../CLAUDE.md)) by adding the room as a dimension of the performance.
 
-Built so far: a headphone simulator (`sim/`) that renders the speakers binaurally, to judge ideas before touching hardware; and the control room's engine and server (`control/`, spec 04 step 1), driven by curl, with calibration and the page still to build. The idea, the research behind it and the design are in [docs/TODO/00-idea-and-research.md](docs/TODO/00-idea-and-research.md).
+Built so far: a headphone simulator (`sim/`) that renders the speakers binaurally, to judge ideas before touching hardware; and the control room (`control/`, spec 04 steps 1–2): a Rust engine and server with a browser page at http://127.0.0.1:7862 (add speakers; sync them by ear or with the Mac's mic via a click train; route a file's channels to speakers by drag), with full sweep calibration still to build. The idea, the research behind it and the design are in [docs/TODO/00-idea-and-research.md](docs/TODO/00-idea-and-research.md).
 
 **His speakers:** UE Hyperboom (Bluetooth, 3.5 mm aux, optical in; the only one with real bass), Bose SoundLink Mini II (Bluetooth, 3.5 mm aux), UE Boom 3 (Bluetooth only). The operating centre is the M2 MacBook.
 
@@ -23,8 +23,8 @@ The specs in `docs/TODO/` are **numbered in build order, and each one gates the 
 |---|---|
 | [docs/TODO/00-idea-and-research.md](docs/TODO/00-idea-and-research.md) | starting any work here: the idea, what research found, the design, the bottlenecks, the decisions still open |
 | [docs/TODO/01-manual-test.md](docs/TODO/01-manual-test.md) | step 1: Xander's no-code listening test with macOS's aggregate device and a DAW |
-| [docs/TODO/04-control-room.md](docs/TODO/04-control-room.md) | step 2, the MVP to build: the control room, a Rust engine plus a browser page (add speakers, mic calibration, route a multichannel file, per-speaker controls), embedded in WZRD later; its Bluetooth-only hardware session is the acceptance test |
-| [docs/reference/control-room.md](docs/reference/control-room.md) (`control/`; `engine/src/lib.rs` first) | working on the control room's engine or server: the session document, alignment math, device streams and callback, sources, the curl/WebSocket API; its traps (clock base, cpal changing a device's sample rate, ffmpeg capture dropping buffers) and runbook |
+| [docs/TODO/04-control-room.md](docs/TODO/04-control-room.md) | step 2, the control room MVP: what's built (engine, server, page with Measure gap) and what's next (full calibration, verify, soak), the hardware-session results; embedded in WZRD later |
+| [docs/reference/control-room.md](docs/reference/control-room.md) (`control/`; `engine/src/lib.rs` first) | working on the control room's engine, server or page (`control/page/`, ES modules on the SA3 UI kit): the session document, alignment math, device streams and callback, sources, the sync click and Measure gap (`engine/src/mic.rs`), the HTTP/WebSocket API; its traps (clock base, cpal changing a device's sample rate, ffmpeg capture dropping buffers, residual vs gap) and runbook, incl. running a test instance with `--state` |
 | `sim/` (`simulate.py` docstring; `configs/layout.toml` = room + speakers, the other configs = per-speaker sources and effect chains: pedalboard plugins plus tempo-synced `Tremolo` / `Gate` / `Sweep` read from the track's beat grid; `rotation_seconds` turns the whole scene around the speaker ring) | hearing a speaker setup on headphones: one track, one config → binaural FLAC, a no-effects reference and a dry multichannel file per speaker, in `../outputs/spatial/sim/` |
 | `variations.py` (docstring) | making other speakers' sources: SA3 audio-to-audio re-renders of a studio render (noise level × seed, its own conditioning, LoRA and CFG), beat-aligned with it, via `sa3lab/anarchy/headless.py` (GPU box when up), into `../outputs/spatial/variations/<name>/` |
 
@@ -36,7 +36,7 @@ The specs in `docs/TODO/` are **numbered in build order, and each one gates the 
 
 ## Repo layout
 
-`sim/` is the headphone simulator (own `uv` env; HRTF downloads into `../models/hrtf/`); `variations.py` makes SA3 variations (MLX venv). `control/` is a Cargo workspace (toolchain pinned to WZRD's): `engine/` (lib `spatial-engine`, no HTTP) and `server/` (bin `spatial-control`); `state/` (the live `rig.json`) and `target/` are gitignored. Planned in `control/`: `calibrate/` (`calibrate.py`, `uv`) and `page/`.
+`sim/` is the headphone simulator (own `uv` env; HRTF downloads into `../models/hrtf/`); `variations.py` makes SA3 variations (MLX venv). `control/` is a Cargo workspace (toolchain pinned to WZRD's): `engine/` (lib `spatial-engine`, no HTTP) and `server/` (bin `spatial-control`); `page/` is the browser UI (no build step); `state/` (the live `rig.json`) and `target/` are gitignored. Planned in `control/`: `calibrate/` (`calibrate.py`, `uv`).
 
 ## Load-bearing rules
 
@@ -54,5 +54,5 @@ The specs in `docs/TODO/` are **numbered in build order, and each one gates the 
 
 - Headphone simulation: `cd sim && uv run simulate.py configs/effects.toml <track> [--start 30 --duration 60]` (`orbit.toml`, `scatter.toml`, `bass-split.toml`, `stems.toml` likewise; `stems.toml` needs a `source` file per speaker).
 - SA3 variations: `../stable-audio-3/optimized/mlx/.venv/bin/python variations.py <studio render> [--noise 0.35 0.5 0.65 0.8] [--seeds 1 2] [--name x]`.
-- Control room: `make spatial` from the repo root (127.0.0.1:7862, foreground; it re-arms the rig in `control/state/rig.json`). Drive it with curl: `GET /api/devices`, `PATCH /api/state` (a merge patch), `POST /api/cmd/{play,pause,seek,load,save,rescan,identify,panic}`, `GET /api/telemetry`. Tests and lint: `cd control && cargo test --release && cargo clippy --release --all-targets`.
+- Control room: `make spatial` from the repo root, then open http://127.0.0.1:7862 (foreground; it re-arms the rig in `control/state/rig.json`; page edits load on reload, Rust edits need a restart). Curl works too: `GET /api/devices`, `PATCH /api/state` (a merge patch), `POST /api/cmd/{play,pause,seek,load,save,rescan,identify,panic,click,measure,put}`, `GET /api/telemetry`. A second instance for tests: `--port 7863 --state <dir>`, never Xander's `control/state/`. Tests and lint: `cd control && cargo test --release && cargo clippy --release --all-targets`.
 - Python work uses `uv`.

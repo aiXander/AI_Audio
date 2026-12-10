@@ -1,6 +1,6 @@
 # 04 — The control room (MVP)
 
-**Status: accepted 2026-12-10 after a two-round review with Xander. Step 1 (engine + server, driven by curl) is built: see [reference/control-room.md](../reference/control-room.md). Next: step 2, calibration.** Written from surveys of this folder, the studio (`../sa3lab`), WZRD (`~/Documents/GitHub/Gigabrain/VJ/WZRD`), the LED controller (`~/Documents/GitHub/animated_LED`) and the audio-analysis server (`~/Documents/GitHub/Realtime_PyAudio_FFT`). It replaces the former specs 02 (a standalone latency-measurement script, now this tool's calibration and soak run) and 03 (the engine milestones, now this MVP plus *Later*). Claims marked *(inferred)* are reasoning, not measurements.
+**Status: accepted 2026-12-10 after a two-round review with Xander. Steps 1 (engine + server) and 2 (the page, with sync click, trims and Measure gap) are built: see [reference/control-room.md](../reference/control-room.md). Next: Xander's first session on the page, then step 3 (full calibration) once the Hyperboom shows whether macOS's reported latencies hold.** Written from surveys of this folder, the studio (`../sa3lab`), WZRD (`~/Documents/GitHub/Gigabrain/VJ/WZRD`), the LED controller (`~/Documents/GitHub/animated_LED`) and the audio-analysis server (`~/Documents/GitHub/Realtime_PyAudio_FFT`). It replaces the former specs 02 (a standalone latency-measurement script, now this tool's calibration and soak run) and 03 (the engine milestones, now this MVP plus *Later*). Claims marked *(inferred)* are reasoning, not measurements.
 
 ## Goal
 
@@ -129,6 +129,8 @@ A command, a recording on disk, and a pure analysis function: three pieces, so t
 
 ## The page
 
+**Built (lean step 2, below), in `control/page/`.** Not built from this section: the sweep "Measure" table with response curves, level correction, Verify, the collapsed Stability (soak) section, drag-to-reorder speakers. Built beyond it: Measure gap with an Apply-trims button and a Lock in that stamps `calibration.at` + `stream_epoch`, L/R split and join on a source's group chip, scene list/open/save.
+
 No build step: ES modules read from disk per request, like the studio's pages. The binary serves `../sa3lab/ui` read-only at `/kit` and the page uses its styles (`vars.css`, `tokens.css`, `components.css`: violet on near-black, Inter and JetBrains Mono) and its generic modules (`modal.js`, `menu.js`, `shortcuts.js`, `icons.js`). It imports nothing that calls studio routes.
 
 Three steps across the top, each with a tick when satisfied; the page opens on the first unsatisfied one.
@@ -157,8 +159,8 @@ Also: a `make spatial` target beside `make arranger`, and one small change to `s
 Built in one push; the hardware session at the end is the test.
 
 1. ~~Engine library, server and HTTP twins~~ **Done** (`spatial/control/`, `make spatial`). Verified on BlackHole only: trims of +120 and −35 ms measured exactly in a loopback recording, 2 min of a 6-channel file with 0 underruns and 0 slips, panic silent within one telemetry tick. Done — see [reference/control-room.md](../reference/control-room.md).
-2. **Next: the page first (Xander, 2026-12-10, after the hardware session).** macOS's own latency report already aligned a Bluetooth and a wired speaker within ~3 ms with no drift, so full calibration can wait. Build steps 1 (Speakers) and 3 (Play) of *The page*, plus a lean step 2: the Sync click toggle, a ±1 ms trim per speaker, and a "Measure gap" button (mic records the click train with one output muted at a time, phases folded per second: the hardware session's method). Full calibration (sweep, level, response, verify, soak) waits until the Hyperboom shows whether every speaker's reported latency is right.
-3. Full calibration, verify, soak. Record the mic inside the engine (a `cpal` input stream), never with ffmpeg's avfoundation capture: it drops buffers (reference *Invariants and traps*).
+2. ~~The page, with a lean step 2~~ **Done** (Xander's call after the hardware session: macOS's latency report already aligned the pair within ~3 ms). Speakers and Play as specced; Sync = click toggle, ±1/±10 ms trims (or drag), Measure gap in the engine (`cpal` input; one output at a time, folded by the transport's click phase). Verified on BlackHole: a +12 ms trim measured as a 12.0 ms gap, Apply → re-measure within 0.0 ms; on the hardware session's recording the analysis gives the Python prototype's 2.5 ms. Also fixed: `load` keeps a `groups` argument; `pause` via a GET now errors instead of passing silently. Not yet tried on real speakers.
+3. **Next:** full calibration, verify, soak, on top of the mic stream that now exists (`engine/src/mic.rs`). Open from step 2: the Bose's irregular Bluetooth timing needs a re-sync against a smoothed clock; whether the measured *residual* (onset vs the engine's heard time) can feed `latency_ms` needs an acoustic check, since on BlackHole it reads −85 ms of timestamp convention.
 4. The `--real` export in `sim/`.
 
 **Checks an agent can run with no Bluetooth speaker:**
@@ -183,8 +185,8 @@ Built in one push; the hardware session at the end is the test.
 - **Bose Mini II: its Bluetooth audio is broken in the speaker itself.** Silent over Bluetooth from the Mac's default output and from a phone, after a Mac-side forget and two Bose resets; its firmware is already the latest (1.1.4, per Bose Updater from btu.bose.com), so it is a hardware fault and the Bose stays wired. Before that, macOS gave it irregular callbacks (16–32 ms apart instead of 23.2; probe `control/engine/examples/btiming.rs`) and the engine logged constant slips and underruns. Both speakers cap the buffer at 1024 frames, not 2048. It now runs wired from the headphone jack (`device: "External Headphones"`), clean.
 - **Wired Bose + Bluetooth BOOM 3 sound aligned (one click, 60 bpm) with `latency_ms` 0 on both.** The engine schedules on CoreAudio's playback timestamp, which already includes the latency macOS reports for the BOOM 3, and that report was right by ear (±5–10 ms). Starting from a 200 ms guess was the wrong direction. Mic calibration (step 2) may only need to measure the remainder, not the full Bluetooth latency.
 - **No drift over 15 min.** Built-in mic, click train, one speaker muted at a time, phases folded per second: Bose 1.6, 3.5, 2.5 ms after the BOOM 3 (±1 ms wobble, no trend); 0 underruns, 0 slips over a 10-min run. One calibration per session looks enough for this pair; a 30-min soak and a Bluetooth dropout are still unmeasured.
-- A stereo file split L → BOOM 3 (low-pass 250 Hz), R → Bose (high-pass 800 Hz, reverb 0.5) played clean on loop; saved as scene `jungle-split`. Run the speakers turned down with `master_db` near 0: less hiss than a quiet signal into loud speakers. `load` drops a `groups` argument (patch `scene.sources` instead), and `pause` with no JSON body is silently ignored.
-- Still open: the Bose's irregular Bluetooth timing needs a re-sync against a smoothed clock instead of each raw timestamp (step 2); three Bluetooth speakers at once, and the soak, are untested.
+- A stereo file split L → BOOM 3 (low-pass 250 Hz), R → Bose (high-pass 800 Hz, reverb 0.5) played clean on loop; saved as scene `jungle-split`. Run the speakers turned down with `master_db` near 0: less hiss than a quiet signal into loud speakers (new sessions still default to −18 dB).
+- Still open: the Bose's irregular Bluetooth timing (step 3); three Bluetooth speakers at once, and the soak, are untested.
 
 Then the first real listen: the best headphone setup (original in front, SA3 variations at noise 0.65–0.80 at the sides) exported with `--real` and played on the rig.
 

@@ -35,8 +35,9 @@ arranger: ## (Re)start the SA3 Arranger (song-sketch mini-DAW) on :7861 in the f
 	exec sa3lab/arranger/arranger
 
 # The spatial control room (spatial/control/) is its own server on :7862; it never touches the
-# studio. Builds in release (cargo picks the pinned toolchain from spatial/control/), driven by curl.
-spatial: ## (Re)start the spatial control room (speaker engine, curl API) on :7862 in the foreground
+# studio. Builds in release (cargo picks the pinned toolchain from spatial/control/); the page is at
+# http://127.0.0.1:7862 (page files load on reload, Rust edits need this restart).
+spatial: ## (Re)start the spatial control room (speaker engine + page) on http://127.0.0.1:7862, foreground
 	@pkill -x spatial-control && sleep 0.5 || true; \
 	cd spatial/control && exec cargo run --release --bin spatial-control
 

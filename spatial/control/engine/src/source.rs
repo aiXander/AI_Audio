@@ -59,31 +59,51 @@ struct Manifest {
 }
 
 /// Build a source. Slow for files (decode); call off the audio threads.
+/// `spec.groups` is applied later ([`groups`]), so it never forces a decode.
 pub fn load(spec: &SourceSpec, sr: u32) -> Result<Buffer, String> {
-    let mut buf = match &spec.generator {
-        Some(g) => generator(g, spec, sr)?,
-        None => file_stack(&spec.files, sr)?,
+    match &spec.generator {
+        Some(g) => generator(g, spec, sr),
+        None => file_stack(&spec.files, sr),
+    }
+}
+
+/// The groups a loaded source offers: the spec's override, else the
+/// manifest's or the pair-in-order ones.
+pub fn groups(buf: &Buffer, spec: &SourceSpec) -> Result<Vec<GroupInfo>, String> {
+    let Some(gs) = &spec.groups else {
+        return Ok(buf.groups.clone());
     };
-    if let Some(gs) = &spec.groups {
-        buf.groups = gs
-            .iter()
-            .map(|g| GroupInfo {
+    gs.iter()
+        .map(|g| {
+            let ch: Vec<usize> = g.ch.iter().map(|&c| c as usize).collect();
+            if ch.iter().any(|&c| c >= buf.channels) {
+                return Err(format!(
+                    "group {:?} names a channel past the source's {}",
+                    g.label, buf.channels
+                ));
+            }
+            Ok(GroupInfo {
                 label: g.label.clone(),
-                ch: g.ch.iter().map(|&c| c as usize).collect(),
+                ch,
             })
-            .collect();
-    }
-    if let Some(g) = buf
-        .groups
-        .iter()
-        .find(|g| g.ch.iter().any(|&c| c >= buf.channels))
-    {
-        return Err(format!(
-            "group {:?} names a channel past the source's {}",
-            g.label, buf.channels
-        ));
-    }
-    Ok(buf)
+        })
+        .collect()
+}
+
+/// `n` peaks (max |sample| over all channels per bucket) for an overview.
+pub fn overview(buf: &Buffer, n: usize) -> Vec<f32> {
+    let n = n.clamp(1, 4096);
+    (0..n)
+        .map(|k| {
+            let (a, b) = (
+                k * buf.frames / n,
+                ((k + 1) * buf.frames / n).max(k * buf.frames / n + 1),
+            );
+            buf.data[a.min(buf.frames) * buf.channels..b.min(buf.frames) * buf.channels]
+                .iter()
+                .fold(0f32, |m, x| m.max(x.abs()))
+        })
+        .collect()
 }
 
 /// Mono/stereo groups pairing `channels` in order: "name 1-2", "name 3-4", …

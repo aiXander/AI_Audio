@@ -3,7 +3,7 @@
 //! and scenes, and hands every new document to the engine.
 
 use serde_json::{Value, json};
-use spatial_engine::{Command, Engine, Session, Telemetry, merge_patch};
+use spatial_engine::{Command, Engine, MeasureSpec, Session, Telemetry, merge_patch};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tokio::sync::broadcast;
@@ -11,10 +11,16 @@ use tokio::sync::broadcast;
 pub struct Paths {
     /// The AI_Audio repo root.
     pub root: PathBuf,
-    /// `spatial/control/state/rig.json` (gitignored).
+    /// `spatial/control/state/rig.json` (gitignored; `--state` moves it).
     pub rig: PathBuf,
     /// `outputs/spatial/scenes/`.
     pub scenes: PathBuf,
+    /// `outputs/spatial/measure/`: one folder per "Measure gap" run.
+    pub measure: PathBuf,
+    /// The page (`spatial/control/page/`), read per request.
+    pub page: PathBuf,
+    /// The studio's UI kit (`sa3lab/ui/`), served read-only at `/sa3/ui/`.
+    pub kit: PathBuf,
 }
 
 pub struct App {
@@ -108,6 +114,58 @@ impl App {
         std::fs::write(&self.paths.rig, text + "\n").map_err(|e| format!("save rig: {e}"))
     }
 
+    /// Set whole values at dotted paths (`rig.outputs`, `scene.routes`) in
+    /// one commit: what a merge patch can't do (reorder or rename keys).
+    fn put(&self, sets: &Value, by: &str) -> Result<Value, Fail> {
+        let sets = sets
+            .as_array()
+            .ok_or_else(|| bad("put needs sets: [[\"rig.outputs\", {…}], …]"))?;
+        let mut edits = vec![];
+        for s in sets {
+            let (Some(path), Some(v)) = (s.get(0).and_then(Value::as_str), s.get(1)) else {
+                return Err(bad("each set is [\"dotted.path\", value]"));
+            };
+            let keys: Vec<String> = path.split('.').map(String::from).collect();
+            if !matches!(keys[0].as_str(), "rig" | "scene" | "transport") || keys.len() < 2 {
+                return Err(bad(format!(
+                    "put: {path:?} is not under rig, scene or transport"
+                )));
+            }
+            edits.push((keys, v.clone()));
+        }
+        self.commit(
+            |doc| {
+                for (keys, v) in edits {
+                    let mut at = &mut *doc;
+                    for k in &keys[..keys.len() - 1] {
+                        if !at[k.as_str()].is_object() {
+                            at[k.as_str()] = json!({});
+                        }
+                        at = &mut at[k.as_str()];
+                    }
+                    at[keys[keys.len() - 1].as_str()] = v;
+                }
+            },
+            json!({"channel": "state", "by": by}),
+        )
+    }
+
+    /// Saved scene names, newest first.
+    pub fn scenes(&self) -> Value {
+        let mut v: Vec<(std::time::SystemTime, String)> = std::fs::read_dir(&self.paths.scenes)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                let stem = name.strip_suffix(".scene.json")?.to_string();
+                Some((e.metadata().ok()?.modified().ok()?, stem))
+            })
+            .collect();
+        v.sort_by_key(|x| std::cmp::Reverse(x.0));
+        json!(v.into_iter().map(|x| x.1).collect::<Vec<_>>())
+    }
+
     fn heard(&self) -> f64 {
         self.telemetry
             .lock()
@@ -182,6 +240,40 @@ impl App {
                 }
                 Ok(out)
             }
+            "click" => {
+                let on = args.get("on").and_then(Value::as_bool).unwrap_or(true);
+                if on {
+                    self.stop_transport(by)?;
+                }
+                let bpm = args.get("bpm").and_then(Value::as_f64).unwrap_or(60.0);
+                self.engine
+                    .command(Command::Click(on.then_some(bpm)))
+                    .map_err(bad)
+            }
+            "measure" => {
+                let doc = self.doc();
+                let mic = doc["rig"]["mic"].as_str().unwrap_or("").to_string();
+                let outputs = args
+                    .get("outputs")
+                    .and_then(Value::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|x| x.as_str().map(String::from))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                self.stop_transport(by)?;
+                let dir = self.paths.measure.join(stamp());
+                self.engine
+                    .command(Command::Measure(MeasureSpec {
+                        mic,
+                        outputs,
+                        seconds: args.get("seconds").and_then(Value::as_f64).unwrap_or(4.0),
+                        dir: Some(dir),
+                    }))
+                    .map_err(bad)
+            }
+            "put" => self.put(args.get("sets").unwrap_or(&Value::Null), by),
             "calibrate" | "verify" | "soak" => {
                 Err((501, format!("{name}: not implemented (phase 2)")))
             }
@@ -189,8 +281,19 @@ impl App {
         }
     }
 
-    /// `load {file}` / `{files: [...]}` / `{generator, ...}` sets the scene's
-    /// source (routes back to automatic, transport stopped at 0);
+    fn stop_transport(&self, by: &str) -> Result<(), Fail> {
+        if self.doc()["transport"]["playing"].as_bool() == Some(true) {
+            self.patch(
+                &json!({"transport": {"playing": false, "pos_s": self.heard()}}),
+                by,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// `load {file}` / `{files: [...]}` (+ optional `groups`) /
+    /// `{generator, ...}` sets the scene's source (routes back to automatic,
+    /// transport stopped at 0);
     /// `{scene: name}` loads a saved scene; `{rig: true}` reloads rig.json.
     fn load(&self, args: &Value, by: &str) -> Result<Value, Fail> {
         if let Some(name) = args.get("scene").and_then(Value::as_str) {
@@ -229,6 +332,9 @@ impl App {
                 abs.push(p.to_string_lossy().into_owned());
             }
             src["files"] = json!(abs);
+            if let Some(g) = args.get("groups").filter(|g| g.is_array()) {
+                src["groups"] = g.clone();
+            }
         }
         self.patch(
             &json!({"scene": {"sources": [src], "routes": []}, "transport": {"playing": false, "pos_s": 0}}),
@@ -296,4 +402,28 @@ impl App {
             );
         }
     }
+}
+
+/// `YYYYMMDD-HHMMSS` in UTC, for run folder names.
+fn stamp() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    // civil_from_days (Howard Hinnant)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}{m:02}{d:02}-{:02}{:02}{:02}",
+        rem / 3600,
+        rem / 60 % 60,
+        rem % 60
+    )
 }

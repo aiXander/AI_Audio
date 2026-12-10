@@ -8,6 +8,7 @@
 use crate::clock::now_ns;
 use crate::devices;
 use crate::dsp::{Coefs, db};
+use crate::mic::{self, Gap, MicStream, Recording, Segment};
 use crate::session::{Route, Session, SourceSpec, Transport, alignment};
 use crate::source::{self, Buffer, GroupInfo};
 use crate::stream::{Anchor, DeviceStream, RoutePlan, SlotPlan, StreamPlan};
@@ -15,6 +16,7 @@ use indexmap::IndexMap;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -23,6 +25,11 @@ use std::time::{Duration, Instant};
 const TICK: Duration = Duration::from_millis(50);
 /// Play starts this long after the compensation delay has been filled.
 const PREROLL_NS: i64 = 150_000_000;
+/// After "Measure gap" switches to the next output: time for the switch to
+/// be heard (Bluetooth buffers included) before the mic listens.
+const SETTLE_NS: i64 = 700_000_000;
+/// Measure gap folds at one click per second.
+const MEASURE_BPM: f64 = 60.0;
 
 #[derive(Debug, Clone)]
 pub enum Command {
@@ -32,6 +39,27 @@ pub enum Command {
     Rescan,
     /// A one-second noise burst on this output only.
     Identify(String),
+    /// Sync click on (bpm) or off: a click train on every enabled output
+    /// in place of the scene, strip effects bypassed, mutes kept. Play
+    /// turns it off.
+    Click(Option<f64>),
+    /// "Measure gap": the mic records the click while one output plays at a
+    /// time; results arrive in telemetry's `measure`.
+    Measure(MeasureSpec),
+    /// `n` overview peaks of the scene's longest file (JSON array).
+    Overview(usize),
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct MeasureSpec {
+    /// Input device (the rig's mic). Never a Bluetooth device.
+    pub mic: String,
+    /// Outputs to measure, in order; empty = every enabled output.
+    pub outputs: Vec<String>,
+    /// Listening time per output once its click is heard.
+    pub seconds: f64,
+    /// Where `mic.wav`, `result.json` and `context.md` go; `None` = nowhere.
+    pub dir: Option<PathBuf>,
 }
 
 enum Msg {
@@ -56,6 +84,23 @@ pub struct OutputTelemetry {
     pub stale: bool,
 }
 
+/// The last (or running) "Measure gap".
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct MeasureTelemetry {
+    pub running: bool,
+    /// 0–1.
+    pub progress: f64,
+    /// The output playing now.
+    pub output: Option<String>,
+    pub mic: Option<String>,
+    pub gaps: Vec<Gap>,
+    pub error: Option<String>,
+    /// The run folder (mic.wav, result.json).
+    pub dir: Option<String>,
+    /// Unix ms when it finished.
+    pub done_at: Option<u64>,
+}
+
 #[derive(Serialize, Clone, Debug)]
 pub struct SourceTelemetry {
     pub status: String,
@@ -77,8 +122,11 @@ pub struct Telemetry {
     pub sources: Vec<SourceTelemetry>,
     /// The routes in effect (the scene's, or the automatic pairing).
     pub routes: Vec<Route>,
-    /// Calibration microphone level (phase 2).
+    /// Microphone peak, dBFS, while it is open.
     pub mic: Option<f64>,
+    /// Sync click tempo while it plays.
+    pub click_bpm: Option<f64>,
+    pub measure: Option<MeasureTelemetry>,
 }
 
 pub struct Engine {
@@ -128,7 +176,30 @@ enum SourceState {
 
 struct SourceSlot {
     key: String,
+    spec: SourceSpec,
     state: SourceState,
+}
+
+struct Click {
+    bpm: f64,
+    buf: Arc<Buffer>,
+    anchor: Anchor,
+}
+
+struct Measure {
+    mic: MicStream,
+    rec: Recording,
+    order: Vec<String>,
+    /// Index into `order` of the output playing now.
+    k: usize,
+    /// Host time the current output started.
+    seg_start: i64,
+    segments: Vec<Segment>,
+    seconds: f64,
+    /// The click as it was before (bpm), restored afterwards.
+    restore_click: Option<f64>,
+    dir: Option<PathBuf>,
+    mic_peak: f32,
 }
 
 struct State {
@@ -145,10 +216,30 @@ struct State {
     panic: bool,
     identify: HashMap<String, u64>,
     tele_tx: Sender<Telemetry>,
+    /// Source of every anchor epoch (scene and click), so a switch between
+    /// them always reads as a change to the callbacks.
+    epochs: u64,
+    click: Option<Click>,
+    measure: Option<Measure>,
+    last_measure: Option<MeasureTelemetry>,
 }
 
+/// What a decode depends on: everything but the groups.
 fn source_key(spec: &SourceSpec, sr: u32) -> String {
-    format!("{sr}:{}", serde_json::to_string(spec).unwrap_or_default())
+    let decode = SourceSpec {
+        groups: None,
+        ..spec.clone()
+    };
+    format!(
+        "{sr}:{}",
+        serde_json::to_string(&decode).unwrap_or_default()
+    )
+}
+
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
 impl State {
@@ -167,7 +258,16 @@ impl State {
             panic: false,
             identify: HashMap::new(),
             tele_tx,
+            epochs: 0,
+            click: None,
+            measure: None,
+            last_measure: None,
         }
+    }
+
+    fn next_epoch(&mut self) -> u64 {
+        self.epochs += 1;
+        self.epochs
     }
 
     fn run(mut self, rx: Receiver<Msg>) {
@@ -210,6 +310,7 @@ impl State {
         self.session = s;
         if sr_changed {
             self.streams.clear();
+            self.stop_click("the sample rate changed");
         }
         self.reconcile_sources();
         self.reconcile_streams(false);
@@ -248,7 +349,196 @@ impl State {
                 self.push_plans();
                 Ok(json!({"identify": true}))
             }
+            Command::Click(None) => {
+                self.stop_click("stopped: the sync click was turned off");
+                self.push_plans();
+                Ok(json!({"click": false}))
+            }
+            Command::Click(Some(bpm)) => {
+                if self.measure.is_some() {
+                    return Err("a measurement is running".into());
+                }
+                self.start_click(bpm)?;
+                self.push_plans();
+                Ok(json!({"click": bpm}))
+            }
+            Command::Measure(spec) => self.start_measure(spec),
+            Command::Overview(n) => Ok(self
+                .sources
+                .iter()
+                .filter_map(|s| match &s.state {
+                    SourceState::Ready(b) if !b.looped => Some(b),
+                    _ => None,
+                })
+                .max_by_key(|b| b.frames)
+                .map(|b| {
+                    let v: Vec<f64> = source::overview(b, n)
+                        .into_iter()
+                        .map(|x| (x as f64 * 1000.0).round() / 1000.0)
+                        .collect();
+                    json!(v)
+                })
+                .unwrap_or(json!([]))),
         }
+    }
+
+    fn start_click(&mut self, bpm: f64) -> Result<(), String> {
+        if !(20.0..=400.0).contains(&bpm) {
+            return Err("bpm out of range 20–400".into());
+        }
+        let spec = SourceSpec {
+            generator: Some("click".into()),
+            channels: Some(1),
+            bpm: Some(bpm),
+            ..Default::default()
+        };
+        let buf = Arc::new(source::load(&spec, self.session.rig.sample_rate)?);
+        let base_ns = (alignment(&self.session.rig).base_ms * 1e6).round() as i64;
+        let anchor = Anchor {
+            epoch: self.next_epoch(),
+            playing: true,
+            host0_ns: now_ns() + base_ns + PREROLL_NS,
+            pos0: 0,
+            base_ns,
+            loop_frames: None,
+        };
+        self.click = Some(Click { bpm, buf, anchor });
+        Ok(())
+    }
+
+    /// Click off; a running measurement ends with `why`.
+    fn stop_click(&mut self, why: &str) {
+        self.click = None;
+        if let Some(m) = self.measure.take() {
+            self.last_measure = Some(MeasureTelemetry {
+                mic: Some(m.mic.name.clone()),
+                error: Some(why.into()),
+                ..Default::default()
+            });
+        }
+    }
+
+    fn start_measure(&mut self, spec: MeasureSpec) -> Result<Value, String> {
+        if self.measure.is_some() {
+            return Err("a measurement is already running".into());
+        }
+        if spec.mic.is_empty() {
+            return Err("choose a microphone first (rig.mic)".into());
+        }
+        if self.kinds.get(&spec.mic).is_some_and(|k| k == "bluetooth") {
+            return Err(format!(
+                "{:?} is a Bluetooth device: opening its microphone drops the speaker to call quality",
+                spec.mic
+            ));
+        }
+        let rig = &self.session.rig;
+        let order: Vec<String> = if spec.outputs.is_empty() {
+            rig.outputs
+                .iter()
+                .filter(|(_, o)| o.enabled && self.streams.contains_key(&o.device))
+                .map(|(n, _)| n.clone())
+                .collect()
+        } else {
+            spec.outputs.clone()
+        };
+        if let Some(n) = order.iter().find(|n| {
+            !rig.outputs
+                .get(*n)
+                .is_some_and(|o| o.enabled && self.streams.contains_key(&o.device))
+        }) {
+            return Err(format!("output {n:?} has no running stream"));
+        }
+        if order.is_empty() {
+            return Err("no output to measure".into());
+        }
+        let mic = MicStream::open(&spec.mic)?;
+        let rec = Recording {
+            sr: mic.sr,
+            ..Default::default()
+        };
+        let restore_click = self.click.as_ref().map(|c| c.bpm);
+        if restore_click != Some(MEASURE_BPM) {
+            self.start_click(MEASURE_BPM)?;
+        }
+        let seconds = if spec.seconds > 0.0 {
+            spec.seconds.min(30.0)
+        } else {
+            4.0
+        };
+        self.measure = Some(Measure {
+            mic,
+            rec,
+            order: order.clone(),
+            k: 0,
+            seg_start: now_ns() + PREROLL_NS,
+            segments: vec![],
+            seconds,
+            restore_click,
+            dir: spec.dir,
+            mic_peak: 0.0,
+        });
+        self.push_plans();
+        let total = order.len() as f64 * (seconds + SETTLE_NS as f64 * 1e-9);
+        Ok(json!({"measuring": order, "seconds": total}))
+    }
+
+    /// Advance a running measurement: drain the mic, switch output when a
+    /// segment is done, analyse after the last.
+    fn step_measure(&mut self) {
+        let Some(m) = self.measure.as_mut() else {
+            return;
+        };
+        m.mic_peak = m.mic.drain(&mut m.rec);
+        if let Some(e) = m.mic.error.lock().ok().and_then(|e| e.clone()) {
+            self.stop_click(&format!("microphone error: {e}"));
+            self.push_plans();
+            return;
+        }
+        let now = now_ns();
+        let end = m.seg_start + SETTLE_NS + (m.seconds * 1e9) as i64;
+        if now < end {
+            return;
+        }
+        m.segments.push(Segment {
+            output: m.order[m.k].clone(),
+            from_ns: m.seg_start + SETTLE_NS,
+            to_ns: end,
+        });
+        m.k += 1;
+        m.seg_start = now;
+        if m.k < m.order.len() {
+            self.push_plans();
+            return;
+        }
+        let mut m = self.measure.take().expect("checked above");
+        m.mic.drain(&mut m.rec);
+        let (host0, period_ns) = match &self.click {
+            Some(c) => (c.anchor.host0_ns, (60e9 / c.bpm).round() as i64),
+            None => (0, 1_000_000_000),
+        };
+        let gaps = mic::analyse(&m.rec, host0, period_ns, &m.segments);
+        let mut report = MeasureTelemetry {
+            mic: Some(m.mic.name.clone()),
+            gaps,
+            done_at: Some(unix_ms()),
+            dir: m.dir.as_ref().map(|d| d.display().to_string()),
+            ..Default::default()
+        };
+        if let Some(dir) = &m.dir
+            && let Err(e) = save_measure(dir, &m, &report)
+        {
+            report.error = Some(format!("saving the run: {e}"));
+        }
+        self.last_measure = Some(report);
+        drop(m.mic);
+        match m.restore_click {
+            Some(bpm) if bpm != MEASURE_BPM => {
+                let _ = self.start_click(bpm);
+            }
+            Some(_) => {}
+            None => self.click = None,
+        }
+        self.push_plans();
     }
 
     fn reconcile_sources(&mut self) {
@@ -257,7 +547,9 @@ impl State {
         for spec in &self.session.scene.sources {
             let key = source_key(spec, sr);
             if let Some(i) = old.iter().position(|s| s.key == key) {
-                self.sources.push(old.swap_remove(i));
+                let mut slot = old.swap_remove(i);
+                slot.spec = spec.clone();
+                self.sources.push(slot);
                 continue;
             }
             let state = if spec.generator.is_some() {
@@ -272,7 +564,11 @@ impl State {
                 });
                 SourceState::Loading
             };
-            self.sources.push(SourceSlot { key, state });
+            self.sources.push(SourceSlot {
+                key,
+                spec: spec.clone(),
+                state,
+            });
         }
     }
 
@@ -348,6 +644,7 @@ impl State {
         if restart {
             if t.playing {
                 self.panic = false;
+                self.stop_click("stopped: play started");
             }
             a.playing = t.playing;
             a.pos0 = (t.pos_s * sr).round() as i64;
@@ -356,10 +653,18 @@ impl State {
         a.base_ns = base_ns;
         a.loop_frames = loop_frames;
         if restart || a != self.anchor || sources_changed {
-            a.epoch = self.anchor.epoch + 1;
+            a.epoch = self.next_epoch();
             self.anchor = a;
         }
         self.transport = Some(t);
+        if let Some(c) = &self.click
+            && c.anchor.base_ns != base_ns
+        {
+            let epoch = self.next_epoch();
+            let c = self.click.as_mut().expect("checked above");
+            c.anchor.base_ns = base_ns;
+            c.anchor.epoch = epoch;
+        }
     }
 
     /// Ready sources, every group they offer, and the routes in effect.
@@ -368,8 +673,8 @@ impl State {
         let mut groups = vec![];
         for s in &self.sources {
             if let SourceState::Ready(b) = &s.state {
-                for g in &b.groups {
-                    groups.push((g.label.clone(), bufs.len(), g.ch.clone()));
+                for g in source::groups(b, &s.spec).unwrap_or_default() {
+                    groups.push((g.label, bufs.len(), g.ch));
                 }
                 bufs.push(b.clone());
             }
@@ -408,11 +713,16 @@ impl State {
             .outputs
             .iter()
             .any(|(n, o)| o.enabled && scene.strips.get(n).is_some_and(|s| s.solo));
+        let measuring = self.measure.as_ref().and_then(|m| m.order.get(m.k));
+        let click = self.click.as_ref();
         for (dev, ds) in self.streams.iter_mut() {
             let mut plan = StreamPlan::silent(sr);
-            plan.anchor = self.anchor;
+            plan.anchor = click.map_or(self.anchor, |c| c.anchor);
             plan.panic = self.panic;
-            plan.sources = bufs.clone();
+            plan.sources = match click {
+                Some(c) => vec![c.buf.clone()],
+                None => bufs.clone(),
+            };
             let outs: Vec<_> = rig
                 .outputs
                 .iter()
@@ -446,27 +756,46 @@ impl State {
                         (idx, ds.next_gen)
                     }
                 };
-                let strip = scene.strips.get(name).cloned().unwrap_or_default();
-                let audible = !strip.mute && (!any_solo || strip.solo);
+                let mut strip = scene.strips.get(name).cloned().unwrap_or_default();
+                let mut audible = !strip.mute && (!any_solo || strip.solo);
+                let mut routes_here: Vec<RoutePlan> = routes
+                    .iter()
+                    .filter(|r| &r.to == name)
+                    .filter_map(|r| {
+                        let (_, src, ch) = groups.iter().find(|g| g.0 == r.from)?;
+                        Some(RoutePlan {
+                            src: *src,
+                            ch: [ch[0], *ch.last().unwrap()],
+                            nch: ch.len(),
+                            gain: db(r.gain_db) as f32,
+                        })
+                    })
+                    .collect();
+                if click.is_some() {
+                    // The click bypasses the strip's effects and gain (a
+                    // low-pass would swallow it); mute and solo still count.
+                    routes_here = vec![RoutePlan {
+                        src: 0,
+                        ch: [0, 0],
+                        nch: 1,
+                        gain: 1.0,
+                    }];
+                    strip = crate::session::Strip {
+                        mute: strip.mute,
+                        solo: strip.solo,
+                        ..Default::default()
+                    };
+                }
+                if let Some(m) = measuring {
+                    audible = m == name;
+                }
                 let cal_db = o.calibration.as_ref().map_or(0.0, |c| c.level_db);
                 plan.slots[idx] = SlotPlan {
                     active: true,
                     gen_,
                     dev_ch: [o.channels[0] as usize, *o.channels.last().unwrap() as usize],
                     nch: o.channels.len(),
-                    routes: routes
-                        .iter()
-                        .filter(|r| &r.to == name)
-                        .filter_map(|r| {
-                            let (_, src, ch) = groups.iter().find(|g| g.0 == r.from)?;
-                            Some(RoutePlan {
-                                src: *src,
-                                ch: [ch[0], *ch.last().unwrap()],
-                                nch: ch.len(),
-                                gain: db(r.gain_db) as f32,
-                            })
-                        })
-                        .collect(),
+                    routes: routes_here,
                     hp: strip.hp_hz.map(|f| Coefs::highpass(f, sr)),
                     lp: strip.lp_hz.map(|f| Coefs::lowpass(f, sr)),
                     reverb: strip.reverb as f32,
@@ -489,6 +818,7 @@ impl State {
         for ds in self.streams.values_mut() {
             ds.flush();
         }
+        self.step_measure();
         let _ = self.tele_tx.send(self.telemetry());
     }
 
@@ -568,12 +898,18 @@ impl State {
                     duration_s: None,
                     groups: vec![],
                 },
-                SourceState::Ready(b) => SourceTelemetry {
-                    status: "ready".into(),
-                    channels: b.channels,
-                    duration_s: (!b.looped).then(|| b.frames as f64 / sr),
-                    groups: b.groups.clone(),
-                },
+                SourceState::Ready(b) => {
+                    let (status, groups) = match source::groups(b, &s.spec) {
+                        Ok(g) => ("ready".to_string(), g),
+                        Err(e) => (format!("error: {e}"), vec![]),
+                    };
+                    SourceTelemetry {
+                        status,
+                        channels: b.channels,
+                        duration_s: (!b.looped).then(|| b.frames as f64 / sr),
+                        groups,
+                    }
+                }
             })
             .collect();
         Telemetry {
@@ -585,7 +921,61 @@ impl State {
             outputs,
             sources,
             routes: self.routing().2,
-            mic: None,
+            mic: self
+                .measure
+                .as_ref()
+                .map(|m| (20.0 * (m.mic_peak.max(1e-9) as f64).log10() * 10.0).round() / 10.0),
+            click_bpm: self.click.as_ref().map(|c| c.bpm),
+            measure: match &self.measure {
+                Some(m) => {
+                    let per = m.seconds + SETTLE_NS as f64 * 1e-9;
+                    let done =
+                        m.k as f64 * per + ((now_ns() - m.seg_start) as f64 * 1e-9).clamp(0.0, per);
+                    Some(MeasureTelemetry {
+                        running: true,
+                        progress: (done / (per * m.order.len() as f64)).min(1.0),
+                        output: m.order.get(m.k).cloned(),
+                        mic: Some(m.mic.name.clone()),
+                        ..Default::default()
+                    })
+                }
+                None => self.last_measure.clone(),
+            },
         }
     }
+}
+
+/// `mic.wav`, `result.json` and a `context.md` (parent rule 6) in `dir`.
+fn save_measure(dir: &std::path::Path, m: &Measure, r: &MeasureTelemetry) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    m.rec.write_wav(&dir.join("mic.wav"))?;
+    let result = json!({
+        "mic": r.mic, "mic_sr": m.rec.sr, "click_bpm": MEASURE_BPM,
+        "seconds_per_output": m.seconds, "order": m.order, "gaps": r.gaps,
+    });
+    std::fs::write(
+        dir.join("result.json"),
+        serde_json::to_string_pretty(&result).unwrap_or_default() + "\n",
+    )?;
+    let rows: String = r
+        .gaps
+        .iter()
+        .map(|g| {
+            format!(
+                "| {} | {:+.1} | {:+.1} | {:.1} | {}\n",
+                g.output,
+                g.gap_ms,
+                g.residual_ms,
+                g.snr_db,
+                if g.ok { "ok" } else { "weak" }
+            )
+        })
+        .collect();
+    let ctx = format!(
+        "# Measure gap\n\nWhy: check that the speakers sound together. A {MEASURE_BPM} bpm click train played on one output at a time ({:.0} s each, after {:.1} s to settle), recorded by `{}`; each stretch folded at the click period, phase-locked to the engine's transport. `mic.wav` is the raw recording (float, mono).\n\n| output | gap ms (vs first) | residual ms | snr dB | quality\n|---|---|---|---|---\n{rows}\nGap: + = heard later than the first output. Residual: heard after the time the engine expects, about +1 ms of it the onset detector.\n",
+        m.seconds,
+        SETTLE_NS as f64 * 1e-9,
+        m.mic.name,
+    );
+    std::fs::write(dir.join("context.md"), ctx)
 }
