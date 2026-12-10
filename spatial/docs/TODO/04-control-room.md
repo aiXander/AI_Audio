@@ -157,8 +157,8 @@ Also: a `make spatial` target beside `make arranger`, and one small change to `s
 Built in one push; the hardware session at the end is the test.
 
 1. ~~Engine library, server and HTTP twins~~ **Done** (`spatial/control/`, `make spatial`). Verified on BlackHole only: trims of +120 and −35 ms measured exactly in a loopback recording, 2 min of a 6-channel file with 0 underruns and 0 slips, panic silent within one telemetry tick. Done — see [reference/control-room.md](../reference/control-room.md).
-2. **Next:** calibration, verify, soak. Record the mic inside the engine (a `cpal` input stream), never with ffmpeg's avfoundation capture: it drops buffers (reference *Invariants and traps*).
-3. The page.
+2. **Next: the page first (Xander, 2026-12-10, after the hardware session).** macOS's own latency report already aligned a Bluetooth and a wired speaker within ~3 ms with no drift, so full calibration can wait. Build steps 1 (Speakers) and 3 (Play) of *The page*, plus a lean step 2: the Sync click toggle, a ±1 ms trim per speaker, and a "Measure gap" button (mic records the click train with one output muted at a time, phases folded per second: the hardware session's method). Full calibration (sweep, level, response, verify, soak) waits until the Hyperboom shows whether every speaker's reported latency is right.
+3. Full calibration, verify, soak. Record the mic inside the engine (a `cpal` input stream), never with ffmpeg's avfoundation capture: it drops buffers (reference *Invariants and traps*).
 4. The `--real` export in `sim/`.
 
 **Checks an agent can run with no Bluetooth speaker:**
