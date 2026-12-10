@@ -1,6 +1,6 @@
 # 04 — The control room (MVP)
 
-**Status: accepted 2026-12-10 after a two-round review with Xander. Steps 1 (engine + server) and 2 (the page, with sync click, trims and Measure gap) are built: see [reference/control-room.md](../reference/control-room.md). Next: Xander's first session on the page, then step 3 (full calibration) once the Hyperboom shows whether macOS's reported latencies hold.** Written from surveys of this folder, the studio (`../sa3lab`), WZRD (`~/Documents/GitHub/Gigabrain/VJ/WZRD`), the LED controller (`~/Documents/GitHub/animated_LED`) and the audio-analysis server (`~/Documents/GitHub/Realtime_PyAudio_FFT`). It replaces the former specs 02 (a standalone latency-measurement script, now this tool's calibration and soak run) and 03 (the engine milestones, now this MVP plus *Later*). Claims marked *(inferred)* are reasoning, not measurements.
+**Status: accepted 2026-12-10 after a two-round review with Xander. Steps 1 (engine + server), 2 (the page, with sync click, trims and Measure gap) and 2b (the Perform view: room map, beat-synced FX, APC mini) are built: see [reference/control-room.md](../reference/control-room.md). Next: Xander plays the Perform view on real speakers (and the APC mini, whose note numbers are unchecked), then step 3 (full calibration) once the Hyperboom shows whether macOS's reported latencies hold.** Written from surveys of this folder, the studio (`../sa3lab`), WZRD (`~/Documents/GitHub/Gigabrain/VJ/WZRD`), the LED controller (`~/Documents/GitHub/animated_LED`) and the audio-analysis server (`~/Documents/GitHub/Realtime_PyAudio_FFT`). It replaces the former specs 02 (a standalone latency-measurement script, now this tool's calibration and soak run) and 03 (the engine milestones, now this MVP plus *Later*). Claims marked *(inferred)* are reasoning, not measurements.
 
 ## Goal
 
@@ -160,6 +160,7 @@ Built in one push; the hardware session at the end is the test.
 
 1. ~~Engine library, server and HTTP twins~~ **Done** (`spatial/control/`, `make spatial`). Verified on BlackHole only: trims of +120 and −35 ms measured exactly in a loopback recording, 2 min of a 6-channel file with 0 underruns and 0 slips, panic silent within one telemetry tick. Done — see [reference/control-room.md](../reference/control-room.md).
 2. ~~The page, with a lean step 2~~ **Done** (Xander's call after the hardware session: macOS's latency report already aligned the pair within ~3 ms). Speakers and Play as specced; Sync = click toggle, ±1/±10 ms trims (or drag), Measure gap in the engine (`cpal` input; one output at a time, folded by the transport's click phase). Verified on BlackHole: a +12 ms trim measured as a 12.0 ms gap, Apply → re-measure within 0.0 ms; on the hardware session's recording the analysis gives the Python prototype's 2.5 ms. Also fixed: `load` keeps a `groups` argument; `pause` via a GET now errors instead of passing silently. Not yet tried on real speakers.
+2b. ~~The Perform view~~ **Done** (Xander's call once the MVP worked: make it an instrument). Placed sources panned by DBAP with spread and beat-synced spin; Tremolo, Gate and Sweep per output on the heard beat grid (detected, sidecar, manifest or tapped); a room map, performance strips (FX pads, DJ filter knob, Space, fader), A/B morph; the APC mini over Web MIDI; telemetry as diffs. Verified on BlackHole and in Chrome only. Open: the APC note map on Xander's unit; whether a spin or a sweep reads well on Bluetooth (control changes arrive one latency late, effects don't: they are rendered ahead).
 3. **Next:** full calibration, verify, soak, on top of the mic stream that now exists (`engine/src/mic.rs`). Open from step 2: the Bose's irregular Bluetooth timing needs a re-sync against a smoothed clock; whether the measured *residual* (onset vs the engine's heard time) can feed `latency_ms` needs an acoustic check, since on BlackHole it reads −85 ms of timestamp convention.
 4. The `--real` export in `sim/`.
 
@@ -201,18 +202,15 @@ Then the first real listen: the best headphone setup (original in front, SA3 var
 
 Order is a suggestion; the hardware session will reorder it.
 
-- **Performance effects.** Native Rust ports of `sim/`'s tempo-synced Tremolo, Gate and Sweep and its scene rotation; beat grid from the manifest. This is where the tool becomes an instrument.
 - **Embed in WZRD.** WZRD depends on the engine library, the page becomes a WZRD panel, one agent drives projection and sound. WZRD's A4 is amended then.
-- **Room map.** Speakers on a top view from `layout.toml`; drag a group between them with distance-based panning.
 - **Monitor output for lights and visuals.** Add BlackHole as one more output fed the full mix with a hand-set latency of zero: it then carries the sound at heard time. The analysis server listens there and its existing `/audio/*` OSC messages drive WZRD and the LEDs with no change on their side. Plus a clock message with the heard position for WZRD's cue lists.
-- **MIDI.** The Akai APC mini as one more patch-writing client.
 - **Live source.** A multichannel virtual device or a PCM socket behind the Source trait, for a realtime model.
 - **Sync watchdog.** Only if the soak shows wander past ±5 ms. Cheapest first: a short sweep between tracks; correlating the microphone with what each speaker was sent; a quiet pilot noise per speaker under the music.
 - **Bass routing** from the measured `low_cutoff_hz`; **agent control** over MCP on the same control protocol; a tab in the studio's host and a "send to spatial" action; a headphone cue through `sim/`'s binaural render, delayed to match the room, for rehearsing a set; stems as sources.
 
 ## Not in the MVP, on purpose
 
-Resampling, drift tracking while music plays, correction EQ, plugin effects (`pedalboard`, AU/VST), tempo-synced effects, the room map, live input, MIDI, MCP, OSC out, connecting Bluetooth speakers from the tool, object-based panning, more than a handful of speakers, and any change to the studio or WZRD.
+Resampling, drift tracking while music plays, correction EQ, plugin effects (`pedalboard`, AU/VST), live input, MCP, OSC out, connecting Bluetooth speakers from the tool, and any change to the studio or WZRD. (Tempo-synced effects, the room map, object panning and MIDI came in step 2b.)
 
 ## Open decision (Xander's)
 
