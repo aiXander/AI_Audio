@@ -178,6 +178,12 @@ Built in one push; the hardware session at the end is the test.
 | Latency per speaker over 30 minutes: within ±5 ms? | Whether the sync watchdog under *Later* is needed. |
 | Does latency change after a stream reopen, a Bluetooth reconnect, a forced stutter? | Whether "stale" must block play instead of warn. |
 
+**First hardware session (2026-12-10, by ear, two speakers):**
+- **BOOM 3 (Bluetooth): fine.** Music, filters, reverb, panic and resume all worked; 0 underruns, 0 slips; callback timing exact (23.2 ms apart at 1024 frames).
+- **Bose Mini II: its Bluetooth audio is broken in the speaker itself.** Silent over Bluetooth from the Mac's default output and from a phone, after a Mac-side forget and two Bose resets. Before that, macOS gave it irregular callbacks (16–32 ms apart instead of 23.2; probe `control/engine/examples/btiming.rs`) and the engine logged constant slips and underruns. Both speakers cap the buffer at 1024 frames, not 2048. It now runs wired from the headphone jack (`device: "External Headphones"`), clean.
+- **Wired Bose + Bluetooth BOOM 3 sound aligned (one click, 60 bpm) with `latency_ms` 0 on both.** The engine schedules on CoreAudio's playback timestamp, which already includes the latency macOS reports for the BOOM 3, and that report was right by ear (±5–10 ms). Starting from a 200 ms guess was the wrong direction. Mic calibration (step 2) may only need to measure the remainder, not the full Bluetooth latency.
+- Still open: the Bose's irregular Bluetooth timing needs a re-sync against a smoothed clock instead of each raw timestamp (step 2); three Bluetooth speakers at once, and the soak, are untested.
+
 Then the first real listen: the best headphone setup (original in front, SA3 variations at noise 0.65–0.80 at the sides) exported with `--real` and played on the rig.
 
 ## Security
