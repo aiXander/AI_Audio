@@ -25,8 +25,22 @@ conditioning tensor) is rendered by replacing `sa3_gradio.get_t5()` with a shim 
 label becomes the "prompt" (and so the filename); the job's `extra` dict is merged into
 the sidecar (e.g. an `anarchy` block pointing at the saved conditioning).
 
-Resumable: jobs whose label already has a sidecar in the folder are skipped. One call per
-process (studio.main() is not re-entrant).
+**Per-job settings**: `Job.overrides` takes the same keys as `run`'s `overrides` and wins over
+them for that job. One more key, `"loras"`: `[{"path", "strength"}]` (max 3, a bare name
+resolves under stable-audio-3/loras/), filled into upstream's LoRA slots as enqueue.py does.
+
+Resumable: jobs whose label already has a sidecar in the folder are skipped; a job whose
+`extra` carries `{"batch": {"job": <id>}}` is matched by that id instead, so one prompt can be
+rendered at several seeds or settings. One call per process (studio.main() is not re-entrant).
+
+As a script it renders a jobs file, e.g. detached on the GPU box (it never touches the studio
+or the worker; `scripts/pull_batch.sh <name>` fetches the folder afterwards):
+
+    python headless.py jobs.json --out <folder> [--require-mount <drive>] [--dry-run]
+
+jobs.json: `[{"id", "prompt", "seed", "overrides": {…}, …}]`; every other key (block, note, …)
+is kept in the sidecar's `batch` block next to the id. A relative `Reference audio` /
+`Guide audio` path resolves against the jobs file's folder.
 """
 from __future__ import annotations
 
@@ -52,6 +66,11 @@ class Job:
     seed: int | None = None          # None = UI default (random)
     cond: np.ndarray | None = None   # (256, 768) padded conditioning, replaces the T5 encode
     extra: dict = field(default_factory=dict)   # merged into the sidecar
+    overrides: dict = field(default_factory=dict)   # this job's control values, as run()'s overrides
+
+    @property
+    def key(self) -> str:            # what a re-run matches against the folder's sidecars
+        return (self.extra.get("batch") or {}).get("job") or self.label
 
 
 def _done_labels(out_dir: Path) -> set[str]:
@@ -59,7 +78,7 @@ def _done_labels(out_dir: Path) -> set[str]:
     for sc in out_dir.glob("*.json"):
         try:
             d = json.loads(sc.read_text())
-            done.add((d.get("gen") or {}).get("prompt") or d.get("prompt"))
+            done.add((d.get("batch") or {}).get("job") or (d.get("gen") or {}).get("prompt") or d.get("prompt"))
         except Exception:
             pass
     return done
@@ -103,12 +122,25 @@ def run(out_dir: Path, jobs: list[Job], overrides: dict | None = None,
         comps = [demo.blocks[r] if isinstance(r, int) else r for r in bf.inputs]
         defaults = [copy.deepcopy(getattr(c, "value", None)) for c in comps]
         labels = [getattr(c, "label", None) for c in comps]
-        for k, v in (overrides or {}).items():
-            if k == "segments":            # the hidden, unlabeled segments box: strength curve + cond
-                import segments
-                defaults[comps.index(segments.BOX)] = json.dumps(v)
-            else:
-                defaults[labels.index(k)] = v
+
+        def apply(vals: list, ov: dict) -> None:
+            for k, v in ov.items():
+                if k == "segments":        # the hidden, unlabeled segments box: strength curve + cond
+                    import segments
+                    vals[comps.index(segments.BOX)] = json.dumps(v)
+                elif k == "loras":         # upstream's slots: (file, dropdown pick, strength, min, max step)
+                    i, steps = labels.index("LoRA 1 (.safetensors)"), int(vals[labels.index("Steps")])
+                    for n in range(3):
+                        x = v[n] if n < len(v) else None
+                        path = x and str((AI_AUDIO / "stable-audio-3" / "loras" / x["path"]).resolve())
+                        if x and not Path(path).is_file():
+                            raise FileNotFoundError(path)
+                        vals[i + 5 * n:i + 5 * n + 5] = [None, path or "", float(x["strength"]) if x else 1.0, 1, steps]
+                else:
+                    vals[labels.index(k)] = v
+
+        apply(defaults, {k: v for k, v in (overrides or {}).items() if k != "loras"})
+        apply(defaults, {k: v for k, v in (overrides or {}).items() if k == "loras"})   # after Steps
         i_prompt, i_seed = labels.index("Prompt"), labels.index("Seed")
         print("[headless] control values:", flush=True)
         for lab, v in zip(labels, defaults):
@@ -117,25 +149,30 @@ def run(out_dir: Path, jobs: list[Job], overrides: dict | None = None,
         if dry_run:
             return
         done = _done_labels(out_dir)
-        todo = [j for j in jobs if j.label not in done]
+        todo = [j for j in jobs if j.key not in done]
         print(f"[headless] {len(jobs)} jobs, {len(jobs) - len(todo)} done, {len(todo)} to go "
               f"→ {out_dir}", flush=True)
         t_start = time.time()
         for n, job in enumerate(todo, 1):
             vals = copy.deepcopy(defaults)
+            apply(vals, {k: v for k, v in job.overrides.items() if k != "loras"})
+            apply(vals, {k: v for k, v in job.overrides.items() if k == "loras"})
             vals[i_prompt] = job.label
             if job.seed is not None:
                 vals[i_seed] = str(job.seed)
             if job.cond is not None:
                 injected[job.label] = job.cond
             t0 = time.time()
-            out = bf.fn(*vals)
+            try:
+                out = bf.fn(*vals)
+            except Exception as e:  # noqa: BLE001  (one bad job must not drop the rest)
+                out = (f"error: {type(e).__name__}: {e}",)
             injected.pop(job.label, None)
             state = out[-1] if isinstance(out, tuple) else None
             entry = state.get("current") if isinstance(state, dict) else None
             if not entry or entry.get("prompt") != job.label:
                 err = next((o for o in out if isinstance(o, str) and "error" in o), "no entry")
-                print(f"[headless] {n}/{len(todo)} FAILED {job.label}: {err}", flush=True)
+                print(f"[headless] {n}/{len(todo)} FAILED {job.key} {job.label[:60]}: {err}", flush=True)
                 continue
             if job.extra:
                 sc = Path(entry["path"]).with_name(Path(entry["path"]).name + ".json")
@@ -154,3 +191,35 @@ def run(out_dir: Path, jobs: list[Job], overrides: dict | None = None,
     gr.Blocks.launch = batch
     sys.argv = [sys.argv[0]]
     studio.main()
+
+
+def main() -> None:
+    import argparse
+    ap = argparse.ArgumentParser(description="Render a jobs file headlessly, studio format.")
+    ap.add_argument("jobs")
+    ap.add_argument("--out", required=True, help="folder the renders land in")
+    ap.add_argument("--require-mount", help="refuse to run unless this path is a mounted drive")
+    ap.add_argument("--dry-run", action="store_true")
+    a = ap.parse_args()
+    if a.require_mount and not os.path.ismount(os.path.expanduser(a.require_mount)):
+        raise SystemExit(f"{a.require_mount} is not mounted: not writing into an empty mount point")
+    # a batch renders where it runs: no hand-off to the box worker, no archive push, and the
+    # sidecar's gen.backend.host names this machine (library.py keeps one speed model per host)
+    os.environ["SA3_BEAST_URL"] = os.environ["BEAST_SSH"] = ""
+    if sys.platform != "darwin":
+        import platform
+        os.environ.setdefault("SA3_LOCAL_HOST", platform.node())
+    src = Path(a.jobs).resolve()
+    jobs = []
+    for j in json.loads(src.read_text()):
+        ov = dict(j.get("overrides") or {})
+        for k in ("Reference audio", "Guide audio"):
+            if ov.get(k) and not Path(ov[k]).is_absolute():
+                ov[k] = str(src.parent / ov[k])
+        meta = {k: v for k, v in j.items() if k not in ("id", "prompt", "seed", "overrides")}
+        jobs.append(Job(j["prompt"], j.get("seed"), overrides=ov, extra={"batch": {"job": j["id"], **meta}}))
+    run(Path(a.out).expanduser(), jobs, dry_run=a.dry_run)
+
+
+if __name__ == "__main__":
+    main()

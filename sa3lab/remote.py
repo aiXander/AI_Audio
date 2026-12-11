@@ -196,12 +196,15 @@ def target() -> str:
     return s["target"]
 
 
+LOCAL = os.environ.get("SA3_LOCAL_HOST", "mac")    # this machine's name in gen.backend (a headless batch on the box sets it)
+
+
 def mark_local() -> None:
-    _tl.backend = {"host": "mac"}
+    _tl.backend = {"host": LOCAL}
 
 
 def backend_record() -> dict:
-    return getattr(_tl, "backend", None) or {"host": "mac"}
+    return getattr(_tl, "backend", None) or {"host": LOCAL}
 
 
 # ── the job ────────────────────────────────────────────────────────────────

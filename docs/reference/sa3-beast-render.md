@@ -16,6 +16,8 @@ The Mac's studio keeps its UI, gradio queue, sidecars and history; only the GPU 
 
 Box layout: deploy copy `~/$BEAST_WORK/AI_Audio/` (same layout as the repo, so every `Path(__file__).parents[…]` works), venv `~/$BEAST_WORK/.venv` (mlx[cuda13] + both MLX requirements files), blobs `…/AI_Audio/blobs/`, log `~/$BEAST_WORK/worker.log`, weights in `~/$BEAST_HF_CACHE`, `semantic_anarchy` in `~/$BEAST_WORK/semantic-anarchy/` (`SA_REPO`). Archive `~/$BEAST_ARCHIVE_MOUNT/AI_Audio/{raw,outputs}/`. The unit file's `@WORK@` becomes `BEAST_WORK` at `beast.sh install`.
 
+**Detached batches** skip the worker: `sa3lab/anarchy/headless.py jobs.json --out <folder>` run on the box is a whole headless studio rendering locally (it blanks `SA3_BEAST_URL` for itself and writes the box's hostname into `gen.backend.host`), started with `systemd-run --user --unit=batch-<name>` so it outlives the ssh session and the Mac. It writes into the archive drive's `AI_Audio/outputs/<name>/`, the folder the mirror also writes, and `scripts/pull_batch.sh <name>` brings it to the Mac. LoRAs it uses must be in the deploy copy's `stable-audio-3/loras/` (the deploy rsync doesn't carry them; the trained checkpoints are in the box's `underfit/state/runs/`). While it holds more than 8 GB of VRAM the worker reports busy and the studio renders on the Mac. Measured 2026-12-11: ~4 s per 120 s clip at 8 steps.
+
 ## Why it's built this way
 
 - **Same MLX code, not a torch port.** Every studio render hack patches MLX functions, and the seed → noise mapping draws with `mx.random.normal`. On MLX-CUDA nothing is ported and a new hook works remotely for free. A torch port would give other noise per seed and every sampler hack twice.
