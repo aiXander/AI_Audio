@@ -8,6 +8,8 @@ What is left is almost all Xander's ears, then the defaults those listens set.
 
 Every page is rendered and packaged. Serve one with
 `cd outputs/<folder>/listen && uv run --no-project serve.py`; the page's Reveal button un-blinds.
+`composer-exp/` and `composer-tests/` live only in the GPU box's archive (`.env`); fetch the folder first:
+`. ./.env && rsync -a "$BEAST_SSH:$BEAST_ARCHIVE_MOUNT/AI_Audio/outputs/composer-exp/" outputs/composer-exp/`.
 
 | Listen | Folder | Question |
 |---|---|---|

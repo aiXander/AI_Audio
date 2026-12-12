@@ -5,6 +5,7 @@ GPT-6 Astra (OpenAI, via the Codex CLI) has no audio output but can generate ima
 decodable format; this folder turns those images back into audio and builds a listening page.
 
 - Renders, Astra's images and the page: `outputs/astra-spectrograms/` (gitignored), page = `index.html`.
+  The folder lives only in the GPU box's archive (`scripts/archive.sh`); `rsync` it back before running anything here.
 - Context for the next agent: `outputs/astra-spectrograms/context.md` (settings, findings, next steps).
 
 ## Pipeline

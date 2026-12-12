@@ -19,16 +19,23 @@
     if (b) b.querySelector("span").textContent = state.active || "…";
     if (pop && pop.classList.contains("open")) build();
   }
-  const rows = () => state.folders.map((f) => `
+  // search box: every space-separated word must occur in the folder's path
+  function matches() {
+    const words = (pop.querySelector(".od-q")?.value || "").toLowerCase().split(/\s+/).filter(Boolean);
+    return state.folders.filter((f) => words.every((w) => f.rel.toLowerCase().includes(w)));
+  }
+  const rows = () => matches().map((f) => `
         <button type="button" class="od-row${f.rel === state.active ? " on" : ""}" data-rel="${esc(f.rel)}">
           <span class="od-name">${esc(f.rel)}</span><span class="od-end"><span class="sa3-cp od-cp" role="button"
-            data-copy="${esc(absPath(f.rel))}" title="Copy full path">${COPY}</span><span class="od-n">${f.n}</span></span></button>`).join("");
+            data-copy="${esc(absPath(f.rel))}" title="Copy full path">${COPY}</span><span class="od-n">${f.n}</span></span></button>`).join("")
+    || '<div class="od-none">no folder matches</div>';
   function build() {
     // already built: swap only the folder rows, so a half-typed new-folder name and the list's
     // scroll position survive the live refresh below
     const list = pop.querySelector(".od-list");
     if (list) { const html = rows(); if (list.dataset.html !== html) { list.innerHTML = html; list.dataset.html = html; } return; }
     pop.innerHTML = `<div class="od-h">Output folder <span>view + destination of new renders</span></div>
+      <input type="text" class="od-q" placeholder="search folders" spellcheck="false">
       <div class="od-list">${rows()}</div>
       <form class="od-new"><input type="text" placeholder="new folder, e.g. anarchy/my-session" spellcheck="false">
         <button type="submit">Create</button></form>
@@ -57,6 +64,11 @@
       pop.id = "sa3-dirpop";
       document.body.appendChild(pop);
       pop.addEventListener("click", (e) => { const r = e.target.closest("[data-rel]"); if (r) choose(r.dataset.rel); });
+      pop.addEventListener("input", (e) => { if (e.target.matches(".od-q")) { build(); pop.querySelector(".od-list").scrollTop = 0; } });
+      pop.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") toggle(false);
+        else if (e.key === "Enter" && e.target.matches(".od-q")) { const m = matches()[0]; if (m) choose(m.rel); }
+      });
       pop.addEventListener("submit", (e) => { e.preventDefault(); const v = pop.querySelector(".od-new input").value.trim(); if (v) choose(v); });
       document.addEventListener("mousedown", (e) => {
         if (pop.classList.contains("open") && !pop.contains(e.target) && !e.target.closest("#sa3-dirbtn")) toggle(false);
@@ -72,6 +84,7 @@
       refresh();
     }
     pop.classList.toggle("open", open);
+    if (open) pop.querySelector(".od-q").focus();
   }
   // the chip sits on the top bar's second row, right under studio.js's Filter (Library) button:
   // both go into one column (#sa3-libstack) at the end of #sa3-right

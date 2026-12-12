@@ -16,6 +16,8 @@
 #sa3-dirpop.open { display: block; }
 #sa3-dirpop .od-h { font-weight: 600; color: #f0eeff; font-size: 13px; padding: 2px 4px 8px; }
 #sa3-dirpop .od-h span { font-weight: 400; color: #6f6f82; font-size: 11.5px; margin-left: 6px; }
+#sa3-dirpop .od-q { width: 100%; box-sizing: border-box; margin-bottom: 8px; }
+#sa3-dirpop .od-none { color: #6f6f82; font-size: 11.5px; padding: 7px 9px; }
 #sa3-dirpop .od-list { max-height: 320px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
 #sa3-dirpop .od-row { display: flex; justify-content: space-between; gap: 10px; background: none; border: 1px solid transparent;
   border-radius: 8px; padding: 7px 9px; color: #d6d6e2; cursor: pointer; text-align: left;
@@ -27,8 +29,10 @@
 #sa3-dirpop .od-cp { margin: 0; opacity: 0; transition: opacity .12s, color .12s, background .12s; }
 #sa3-dirpop .od-row:hover .od-cp, #sa3-dirpop .od-cp.ok { opacity: 1; }
 #sa3-dirpop .od-new { display: flex; gap: 6px; margin-top: 8px; }
-#sa3-dirpop .od-new input { flex: 1; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.09); border-radius: 8px;
+#sa3-dirpop .od-new input { flex: 1; }
+#sa3-dirpop input { background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.09); border-radius: 8px;
   color: #e6e4f2; padding: 6px 8px; font: 500 12px "JetBrains Mono", ui-monospace, monospace; }
+#sa3-dirpop input:focus { outline: none; border-color: rgba(155,140,255,0.6); }
 #sa3-dirpop .od-new button { background: rgba(155,140,255,0.16); border: 1px solid rgba(155,140,255,0.4); color: #e2dcff;
   border-radius: 8px; padding: 0 12px; cursor: pointer; font-size: 12px; font-weight: 600; }
 #sa3-dirpop .od-foot { color: #5f5f70; font-size: 11px; margin-top: 8px; padding: 0 4px; }
