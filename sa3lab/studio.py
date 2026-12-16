@@ -283,8 +283,14 @@ def _check_stop():
 # encoding turns the flat tops into inter-sample overs (+1 dBTP). So every render passes the
 # composer's master limiter (mixdsp.apply_master: alimiter, 5 ms attack / 50 ms release,
 # lookahead) at OUT_CEILING_DB before it is saved; renders already below it are untouched.
-# The raw decode peak lands in the sidecar as gen.peak_guard.
+# The limiter is only clean for small overs: on drone / deep-bass renders pushed 3 … 9 dB over
+# (high CFG; 30 of 45 renders checked 2026-12-04) it cut that much gain at 50 ms release and
+# sounded like clipping (residual −21 … −13 dB re signal at +5 … +9 dB, vs below −45 dB at +1).
+# So anything beyond MAX_LIMIT_DB over the ceiling is turned down as plain gain first (the whole
+# clip gets quieter, undistorted) and the limiter only shaves the last MAX_LIMIT_DB.
+# The raw decode peak and the trim land in the sidecar as gen.peak_guard.
 OUT_CEILING_DB = -1.0
+MAX_LIMIT_DB = 1.0
 
 
 def _peak_guard(res):
@@ -299,10 +305,12 @@ def _peak_guard(res):
         if y.ndim != 2 or y.shape[0] != 2 or not y.size or not np.isfinite(y).all():
             return res, None
         pk = float(np.abs(y).max())
-        info = {"raw_peak_db": round(20 * np.log10(max(pk, 1e-9)), 2), "ceiling_db": OUT_CEILING_DB,
-                "limited": pk > 10 ** (OUT_CEILING_DB / 20)}
+        raw_db = 20 * np.log10(max(pk, 1e-9))
+        trim = min(0.0, OUT_CEILING_DB + MAX_LIMIT_DB - raw_db)
+        info = {"raw_peak_db": round(raw_db, 2), "ceiling_db": OUT_CEILING_DB,
+                "limited": pk > 10 ** (OUT_CEILING_DB / 20), "trim_db": round(trim, 2)}
         if info["limited"]:
-            res = (mixdsp.apply_master(y, {"limit": True, "ceiling": OUT_CEILING_DB}), *res[1:])
+            res = (mixdsp.apply_master(y, {"gain": trim, "limit": True, "ceiling": OUT_CEILING_DB}), *res[1:])
         return res, info
     except Exception as e:          # never lose a render over the safety limiter
         print(f"[sa3lab] peak guard failed: {e}", flush=True)
