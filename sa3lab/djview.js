@@ -6,7 +6,7 @@
   // One slider sets how many seconds are in view: 2-32 s, 8 s by default (≈ 4 bars at 128 BPM,
   // a CDJ's default zoom), saved in localStorage. It plays the card's own <audio>, so the studio's
   // play stamp, transport bar and playhead all stay in sync.
-  // Keys: space play/pause, ← / → 1 s (shift: 8 s), Esc closes. Drag the big view to scrub,
+  // Keys: space play/pause, ← / → 1 s (shift: 8 s), H shows only the scrolling dadaspec, Esc closes. Drag the big view to scrub,
   // click it to play/pause, wheel to zoom; click / drag the overview to seek.
   const KEY = "sa3-djview";
   const WMIN = 2, WMAX = 32, WDEF = 8, PH = 0.5;     // seconds in view; playhead at the centre
@@ -33,7 +33,7 @@
     return `${String(m).padStart(2, "0")}:${tenths ? s.toFixed(1).padStart(4, "0") : String(Math.floor(s)).padStart(2, "0")}`;
   };
 
-  let el = null, main, ov, a = null, tiles = [], ovImg = null, raf = 0, clock = { t: 0, at: 0 };
+  let el = null, main, ov, a = null, tiles = [], ovImg = null, raf = 0, clock = { t: 0, at: 0 }, clean = false;
 
   async function tilesOf(img) {
     const w = img.naturalWidth, h = img.naturalHeight, out = [];
@@ -54,7 +54,7 @@
         <div class="tm" title="Time mode: click to switch between remaining and elapsed"><i></i><b></b></div>
         <div class="bpm"></div>
         <label class="zm"><span>View</span><input type="range" min="0" max="1000" step="1"><b></b></label>
-        <div class="hint">space play · drag scrub · wheel zoom · esc close</div>
+        <div class="hint">space play · drag scrub · wheel zoom · h hide all · esc close</div>
       </div>`;
     document.body.appendChild(el);
     main = el.querySelector(".main"); ov = el.querySelector(".ov");
@@ -92,6 +92,7 @@
       const k = e.key;
       if (k === "Escape") close();
       else if (k === " ") toggle();
+      else if (k.toLowerCase() === "h" && !e.metaKey && !e.ctrlKey && !e.altKey) { if (!e.repeat) setClean(!clean); }
       else if (k === "ArrowLeft" || k === "ArrowRight") seek(now() + (k === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 8 : 1));
       else return;
       e.preventDefault(); e.stopImmediatePropagation();
@@ -109,6 +110,7 @@
   }
   function seek(t) { if (!a || !dur()) return; a.currentTime = Math.max(0, Math.min(dur() - 0.01, t)); clock = { t: a.currentTime, at: performance.now() }; }
   function toggle() { if (!a) return; if (a.paused) a.play().catch(() => {}); else a.pause(); }
+  function setClean(on) { clean = on; el.classList.toggle("clean", on); }
   function paintZoom() {
     el.querySelector(".zm input").value = wToV(pref.win);
     el.querySelector(".zm b").textContent = `${pref.win < 10 ? pref.win.toFixed(1) : Math.round(pref.win)} s`;
@@ -129,8 +131,9 @@
     // ── zoomed view ──
     const [W, H, d] = fit(main), g = main.getContext("2d");
     g.fillStyle = "#000"; g.fillRect(0, 0, W, H);
+    const t0 = t - pref.win * PH;
     if (D && tiles.list) {
-      const cps = tiles.cols / D, t0 = t - pref.win * PH;
+      const cps = tiles.cols / D;
       const s0 = t0 * cps, s1 = (t0 + pref.win) * cps, k = W / (s1 - s0);
       g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
       for (const tl of tiles.list) {
@@ -138,6 +141,9 @@
         if (hi <= lo) continue;
         g.drawImage(tl.bmp, tl.sx + lo - tl.x, 0, hi - lo, tl.h, (lo - s0) * k, 0, (hi - lo) * k + 0.75, H);
       }
+    }
+    if (clean) return;
+    if (D && tiles.list) {
       // time grid: faint full-height lines + labels along the bottom
       const step = tickStep(pref.win, 9), sub = step / (step >= 2 ? 4 : 2);
       g.font = `${11 * d}px "JetBrains Mono", ui-monospace, monospace`; g.textBaseline = "bottom";
@@ -188,7 +194,7 @@
     el.querySelector(".ttl").textContent = "";
     el.querySelector(".bpm").textContent = "";
     el.querySelector(".st").textContent = "sharpening…";
-    paintZoom();
+    paintZoom(); setClean(false);
     el.classList.add("on");
     el._fs = false;
     try { await el.requestFullscreen({ navigationUI: "hide" }); el._fs = true; } catch (e) { /* not allowed here: stays a full-window overlay */ }
