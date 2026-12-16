@@ -36,3 +36,7 @@
 #sa3-dj .zm input { flex: 1; accent-color: #9b8cff; }
 #sa3-dj .zm b { min-width: 44px; text-align: right; color: #e8e8f0; font-weight: 500; font-size: 13px; }
 #sa3-dj .hint { margin-left: auto; font-size: 11px; color: #55556a; }
+#sa3-dj.clean { padding: 0; }
+#sa3-dj.clean > :not(.mainw) { display: none; }
+#sa3-dj.clean .mainw { border-radius: 0; }
+#sa3-dj.clean canvas.main { cursor: none; }
