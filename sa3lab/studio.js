@@ -472,6 +472,14 @@
     b.click();
   };
 
+  // download filename: the clip's name with its measured tempo appended ("…_124bpm.wav"); unchanged
+  // while the tempo is unmeasured or the clip has no beat
+  function dlName(name) {
+    const b = (labels.get(name) || {}).bpm;
+    if (!b || b.pending || b.tier === "nobeat" || !b.bpm) return name;
+    return name.replace(/(\.\w+)?$/, (m, ext) => `_${Math.round(b.bpm)}bpm${ext || ""}`);
+  }
+
   function enhanceHistory() {
     document.querySelectorAll(".sa3-player .blk audio:not([data-sa3]), #sa3-hist .blk audio:not([data-sa3]), #sa3-more .blk audio:not([data-sa3]), #sa3-lib .blk audio:not([data-sa3])").forEach((a) => {
       a.dataset.sa3 = "1";
@@ -485,6 +493,8 @@
         <span class="tm">0:00 / 0:00</span><span class="sp"></span>
         <a class="dl" title="Download" href="${a.getAttribute("src")}" download="${esc(clipName(a))}">${ICON_DL}</a>`;   // the whole row drags (makeDraggable); enhanceLabels puts the label strip between .tm and .dl
       row.insertBefore(bar, row.firstChild);
+      // the tempo is measured after the row is built, so the download name is set at click time
+      bar.querySelector(".dl").addEventListener("click", (e) => { e.currentTarget.download = dlName(clipName(a)); });
       const cap = row.nextElementSibling;
       if (cap && cap.tagName === "DIV" && !cap.classList.contains("sa3-lab")) {
         cap.classList.add("sa3-cap");
