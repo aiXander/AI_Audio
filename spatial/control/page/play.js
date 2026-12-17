@@ -405,12 +405,24 @@ function structureKey() {
     outs.map(([n]) => { const s = strip(n); return [s.mute, s.solo, Object.values(A.fxOf(n)).map((f) => f.on)]; })]);
 }
 
+// A rebuild makes a new rack, scrolled to the top. So it keeps the old rack's offset, and waits while
+// the rack is being scrolled (a rebuild mid-swipe kills the trackpad's momentum), retrying once it stops.
+let rackTop = 0, rackScrollAt = 0, rackRetry = 0;
+const RACK_SETTLE_MS = 250;
+function onRackScroll(e) {
+  rackTop = e.target.scrollTop;
+  rackScrollAt = performance.now();
+  clearTimeout(rackRetry);
+  rackRetry = setTimeout(() => draw(), RACK_SETTLE_MS);
+}
+
 function draw(force = false) {
   if (!root || !S.doc || !S.tele) return;
   const key = structureKey();
   if (!force && key === built) return values();
   if (document.activeElement?.matches?.("input[type=range]:active") && root.contains(document.activeElement)) return values();
   if (dragging || root.querySelector(".knob.drag, .band.drag")) return values();
+  if (!force && performance.now() - rackScrollAt < RACK_SETTLE_MS) return values();
   built = key;
   live = { strips: {} };
   const t = S.tele, sc = S.doc.scene;
@@ -473,9 +485,10 @@ function draw(force = false) {
       h("section.roomcard", { "aria-label": "the room" }, map.el,
         empty ? h("div.roomempty", {}, h("p", {}, "Load a track, then drag its sources into the room."), h("button.ui-btn.primary", { onclick: loadDialog }, "Load track")) : null,
         roomFoot()),
-      outs.length ? h("div.rack", {}, ...outs.map(([n, o]) => stripCard(n, o)))
+      outs.length ? (live.rack = h("div.rack", { onscroll: onRackScroll }, ...outs.map(([n, o]) => stripCard(n, o))))
         : h("div.empty", {}, "No speakers yet. ", h("a", { href: "#speakers", onclick: () => location.reload() }, "Add them in step 1"), ".")));
   const pkey = t.duration_s && src?.status === "ready" ? JSON.stringify([sc.sources.map((s) => s.files), t.duration_s, A.grid()]) : "";
+  if (live.rack) live.rack.scrollTop = rackTop;
   peaksKey === pkey && pkey ? requestAnimationFrame(drawWave) : loadPeaks(pkey);
   values();
 }
