@@ -10,7 +10,7 @@
 import { menu } from "/sa3/ui/menu.js";
 import { modal } from "/sa3/ui/modal.js";
 import { icon } from "/sa3/ui/icons.js";
-import { S, h, patch, patchSoon, cmd, enabledOutputs, otele, strip, routes, groups, statusClass, fmtTime, fmtDb, ago, toast } from "./store.js";
+import { S, h, patch, patchSoon, cmd, enabledOutputs, otele, strip, routes, groups, statusClass, fmtTime, fmtDb, ago, toast, loadDevices } from "./store.js";
 import * as A from "./actions.js";
 import { room, colorOf } from "./room.js";
 import { knob } from "./widgets.js";
@@ -259,7 +259,7 @@ function waveBox() {
 function tempoBlock() {
   const g = A.grid();
   const bpm = h("button.bpm", { title: "the beat grid the effects and the spin follow. Click: halve, double, set beat 1, back to the track's own.",
-    onclick: (e) => menu(e.clientX, e.clientY, [{ head: `${g.bpm.toFixed(1)} bpm · ${({ detected: "detected from the audio", sidecar: "the studio's measured tempo", manifest: "from the track's manifest", scene: "tapped / set here", none: "no grid: tap the tempo" })[g.from] || g.from}` },
+    onclick: (e) => menu(e.clientX, e.clientY, [{ head: `${g.bpm.toFixed(1)} bpm · ${({ detected: "detected from the audio", sidecar: "the studio's measured tempo", manifest: "from the track's manifest", scene: "tapped / set here", live: "detected live from the input (every 3 s)", none: "no grid: tap the tempo" })[g.from] || g.from}` },
       { label: "Double (×2)", fn: A.doubleTempo }, { label: "Halve (÷2)", fn: A.halveTempo },
       { label: "The beat playing now is beat 1", fn: A.downbeatNow },
       { label: "Back to the track's own grid", disabled: !S.doc.scene.tempo, fn: A.autoTempo }]) },
@@ -275,12 +275,19 @@ function sourceTitle() {
   const src = S.doc.scene.sources?.[0];
   if (!src) return "nothing loaded";
   if (src.generator) return src.generator === "click" ? "click train" : "pink noise";
+  if (src.input) return `live · ${src.input}`;
   return src.files.map((f) => f.split("/").pop()).join(" + ");
 }
 
 // ---- dialogs ----
 async function loadDialog() {
   let dir = "outputs/spatial";
+  // Live: anything the Mac plays (Spotify…) with its sound output set to BlackHole, or an interface's input.
+  const ins = (S.devices.length ? S.devices : await loadDevices()).filter((d) => d.input_channels > 0 && d.kind !== "bluetooth");
+  const pick = h("select.ui-input", { "aria-label": "live input device" },
+    ...ins.map((d) => h("option", { value: d.name, selected: /blackhole/i.test(d.name) || undefined }, d.name)));
+  const liveRow = h("div.srcbar", {}, h("span.hint", { title: "Set the Mac's sound output to BlackHole 2ch (Sound settings or the menu bar), then play Spotify or anything else: it comes in here, to place, spin and effect like a track." }, "Live input:"),
+    pick, h("button.ui-btn.small", { disabled: !ins.length, onclick: () => load({ input: pick.value }) }, "Listen live"));
   const list = h("div.files");
   const crumbs = h("div.crumbs");
   const path = h("input.ui-input", { placeholder: "or a path: outputs/…/track.flac, or absolute", style: { flex: "1" } });
@@ -289,7 +296,8 @@ async function loadDialog() {
     h("div.srcbar", {}, path, h("button.ui-btn", { onclick: () => load({ file: path.value.trim() }) }, "Load path")),
     h("div.srcbar", {}, h("span.hint", {}, "Test signals:"),
       h("button.ui-btn.small", { onclick: () => load({ generator: "pink", channels: 2 }) }, "Pink noise"),
-      h("button.ui-btn.small", { onclick: () => load({ generator: "click", channels: 2, bpm: 120 }) }, "Click train"))) });
+      h("button.ui-btn.small", { onclick: () => load({ generator: "click", channels: 2, bpm: 120 }) }, "Click train")),
+    liveRow) });
   async function load(args) {
     if (args.file === "") return;
     try { await cmd("load", args); m.close(); sceneName = ""; } catch (e) { /* toasted */ }
@@ -441,7 +449,7 @@ function draw(force = false) {
       h("div.transport", {},
         h("button.ui-btn.playbtn" + (playing ? ".on" : ".primary"), { title: "play / pause (space)", "aria-label": playing ? "pause" : "play", disabled: !src, onclick: A.togglePlay, html: icon(playing ? "pause" : "play") }),
         (live.time = h("span.time", {}, " ")),
-        waveBox(), loopBtn, tempoBlock(),
+        waveBox(), sc.sources?.[0]?.input ? null : loopBtn, tempoBlock(),
         h("div.master", {}, h("span.flabel", {}, "Master"), master, live.mv)),
       t.click_bpm ? h("div.hint", { style: { color: "var(--warn)" } }, `The sync click is playing instead of the track (${t.click_bpm} bpm). Play turns it off.`) : null),
     h("section.traycard", { "aria-label": "sources" }, tray),
@@ -478,7 +486,7 @@ function animate() {
   map.frame();
   const t = S.tele;
   const pos = A.heardNow();
-  setText(live.time, `${fmtTime(pos)} / ${fmtTime(t.duration_s)}`);
+  setText(live.time, t.duration_s ? `${fmtTime(pos)} / ${fmtTime(t.duration_s)}` : fmtTime(pos));
   // waveW is cached by a ResizeObserver: reading clientWidth here would force a layout every frame
   if (live.head && !live.waveBox.dataset.drag) live.head.style.transform = `translateX(${t.duration_s ? Math.min(1, pos / t.duration_s) * (live.waveW || 0) : 0}px)`;
   const beat = A.beatAt(pos);
@@ -501,7 +509,9 @@ function tele() {
   if (!root) return;
   if (S.teleStruct) draw();
   const msg = live?.waveBox?.querySelector(".msg");
-  if (msg) msg.textContent = S.tele.duration_s ? "" : S.tele.sources[0]?.status === "loading" ? "decoding…" : S.tele.sources.length ? "" : "no track";
+  const lv = S.tele.live;
+  if (msg) msg.textContent = lv ? `live · ${lv.status}${lv.status === "on air" ? ` · ${Math.round(lv.latency_ms)} ms from the input to the room (engine ${lv.engine_ms.toFixed(1)} ms)` : ""}`
+    : S.tele.duration_s ? "" : S.tele.sources[0]?.status === "loading" ? "decoding…" : S.tele.sources.length ? "" : "no track";
   for (const [n] of enabledOutputs()) { const d = root.querySelector(`[data-dot="${CSS.escape(n)}"]`); if (d) d.className = "dot " + statusClass(otele(n)); }
 }
 

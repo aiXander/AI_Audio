@@ -9,13 +9,14 @@ use crate::beat::Grid;
 use crate::clock::now_ns;
 use crate::devices;
 use crate::dsp::{Coefs, db};
+use crate::live::LiveInput;
 use crate::mic::{self, Gap, MicStream, Recording, Segment};
 use crate::pan;
 use crate::session::{Fx, Session, SourceSpec, Transport, alignment};
 use crate::source::{self, Buffer, GroupInfo};
 use crate::stream::{
-    Anchor, BeatClock, DeviceStream, FxPlan, GatePlan, Pan, RoutePlan, SlotPlan, StreamPlan,
-    SweepPlan, TremoloPlan,
+    Anchor, BLOCK, BeatClock, DeviceStream, FxPlan, GatePlan, LIVE_BLOCK, Pan, RoutePlan, SlotPlan,
+    StreamPlan, SweepPlan, TremoloPlan,
 };
 use indexmap::IndexMap;
 use serde::Serialize;
@@ -35,6 +36,25 @@ const PREROLL_NS: i64 = 150_000_000;
 const SETTLE_NS: i64 = 700_000_000;
 /// Measure gap folds at one click per second.
 const MEASURE_BPM: f64 = 60.0;
+
+// The live input's latency controller (`State::step_live`). `E` (capture →
+// render) starts safe and silent, is cut to the measured need after the
+// first window, grows on a shortfall (with a wider margin) and shrinks when
+// a whole window had spare headroom.
+const LIVE_E0_NS: i64 = 400_000_000;
+const LIVE_E_MAX_NS: i64 = 3_000_000_000;
+/// Headroom ignored after a retune: plans with the old anchor are in flight.
+const LIVE_SETTLE_NS: i64 = 150_000_000;
+const LIVE_WARM_NS: i64 = 500_000_000;
+const LIVE_WINDOW_NS: i64 = 4_000_000_000;
+const LIVE_MARGIN0_NS: i64 = 1_500_000;
+const LIVE_MARGIN_STEP_NS: i64 = 1_000_000;
+const LIVE_MARGIN_MAX_NS: i64 = 30_000_000;
+/// Shrink only past margin + this: each retune is a tiny skip.
+const LIVE_SLACK_NS: i64 = 3_000_000;
+/// The live beat grid: re-detected this often over the last this many seconds.
+const LIVE_DETECT_EVERY_NS: i64 = 3_000_000_000;
+const LIVE_DETECT_S: f64 = 12.0;
 
 #[derive(Debug, Clone)]
 pub enum Command {
@@ -89,6 +109,27 @@ pub struct OutputTelemetry {
     pub stale: bool,
     /// Where it stands (its `pos`, or the default ring), metres.
     pub pos: [f64; 2],
+    /// How far ahead of the engine this device plays (buffer + the latency
+    /// macOS reports), ms.
+    pub lead_ms: Option<f64>,
+}
+
+/// The live input, while the scene has one.
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct LiveTelemetry {
+    pub input: String,
+    /// "on air", "tuning" (the first half second, silent), "waiting for
+    /// audio" (no callback yet), a warning that the device is muted in
+    /// macOS, or an error.
+    pub status: String,
+    /// Captured → heard in the room (`E` + base), ms.
+    pub latency_ms: f64,
+    /// The engine's own share: `E` minus the slowest device's lead.
+    pub engine_ms: f64,
+    pub margin_ms: f64,
+    /// Times an output read past the capture in steady play (each one
+    /// widened the margin; catching up after a stream opens doesn't count).
+    pub underruns: u64,
 }
 
 /// One group feeding one output: an explicit or automatic route, or a
@@ -151,6 +192,7 @@ pub struct Telemetry {
     /// Sync click tempo while it plays.
     pub click_bpm: Option<f64>,
     pub measure: Option<MeasureTelemetry>,
+    pub live: Option<LiveTelemetry>,
 }
 
 pub struct Engine {
@@ -226,6 +268,53 @@ struct Measure {
     mic_peak: f32,
 }
 
+/// A live input and its latency controller. The anchor puts the frame
+/// captured at `t` at heard time `t + e + base`.
+struct Live {
+    input: LiveInput,
+    /// Host time frame 0 was captured: newest estimate, and the one the
+    /// anchor uses (taken at each retune).
+    t_latest: Option<i64>,
+    t0_ns: Option<i64>,
+    e_ns: i64,
+    margin_ns: i64,
+    /// Silent until the first window has set `e`.
+    ready: bool,
+    /// The current headroom window began here (after a settle).
+    win_start: i64,
+    /// A shortfall before this (a stream just opened, with a lead nobody
+    /// knew) only catches up: no underrun counted, no wider margin.
+    widen_after: i64,
+    win_min_ns: i64,
+    underruns: u64,
+    grid: Option<Grid>,
+    next_detect: i64,
+    /// The input is muted in macOS (checked once a second).
+    muted: bool,
+    next_mute_check: i64,
+}
+
+impl Live {
+    fn new(input: LiveInput) -> Live {
+        Live {
+            input,
+            t_latest: None,
+            t0_ns: None,
+            e_ns: LIVE_E0_NS,
+            margin_ns: LIVE_MARGIN0_NS,
+            ready: false,
+            win_start: 0,
+            widen_after: 0,
+            win_min_ns: i64::MAX,
+            underruns: 0,
+            grid: None,
+            next_detect: 0,
+            muted: false,
+            next_mute_check: 0,
+        }
+    }
+}
+
 struct State {
     session: Session,
     streams: IndexMap<String, DeviceStream>,
@@ -246,6 +335,7 @@ struct State {
     click: Option<Click>,
     measure: Option<Measure>,
     last_measure: Option<MeasureTelemetry>,
+    live: Option<Live>,
 }
 
 /// What a decode depends on: everything but the groups.
@@ -286,6 +376,7 @@ impl State {
             click: None,
             measure: None,
             last_measure: None,
+            live: None,
         }
     }
 
@@ -355,6 +446,20 @@ impl State {
                     .iter()
                     .map(|d| (d.name.clone(), d.kind.clone()))
                     .collect();
+                // A live input that failed to open or was lost opens again.
+                let live_err = self
+                    .live
+                    .as_ref()
+                    .is_some_and(|l| l.input.error.lock().is_ok_and(|e| e.is_some()));
+                let reopen = |s: &SourceSlot| {
+                    s.spec.input.is_some()
+                        && (live_err || matches!(s.state, SourceState::Failed(_)))
+                };
+                if self.sources.iter().any(reopen) {
+                    self.sources.retain(|s| !reopen(s));
+                    self.reconcile_sources();
+                    self.reanchor(true);
+                }
                 self.reconcile_streams(true);
                 self.push_plans();
                 Ok(serde_json::to_value(list).unwrap_or_default())
@@ -576,7 +681,17 @@ impl State {
                 self.sources.push(slot);
                 continue;
             }
-            let state = if spec.generator.is_some() {
+            let state = if let Some(dev) = &spec.input {
+                self.live = None; // one input at a time: close the old before opening
+                match LiveInput::open(dev, sr) {
+                    Ok(input) => {
+                        let buf = Buffer::live(input.ring.clone(), "live");
+                        self.live = Some(Live::new(input));
+                        SourceState::Ready(Arc::new(buf))
+                    }
+                    Err(e) => SourceState::Failed(e),
+                }
+            } else if spec.generator.is_some() {
                 match source::load(spec, sr) {
                     Ok(b) => SourceState::Ready(Arc::new(b)),
                     Err(e) => SourceState::Failed(e),
@@ -594,6 +709,22 @@ impl State {
                 state,
             });
         }
+        if !self
+            .sources
+            .iter()
+            .any(|s| s.spec.input.is_some() && matches!(s.state, SourceState::Ready(_)))
+        {
+            self.live = None;
+        }
+    }
+
+    /// Frames per output callback: the rig's choice, else small for a live input.
+    fn block(&self) -> usize {
+        let live = self.session.scene.sources.iter().any(|s| s.input.is_some());
+        self.session
+            .rig
+            .buffer_frames
+            .map_or(if live { LIVE_BLOCK } else { BLOCK }, |b| b as usize)
     }
 
     /// Open a stream for every device an enabled output uses; close the
@@ -612,18 +743,24 @@ impl State {
             .filter(|o| o.enabled)
             .map(|o| o.device.clone())
             .collect();
-        self.streams
-            .retain(|d, s| needed.contains(d) && !(retry && s.stats.dead.load(Ordering::Relaxed)));
+        let block = self.block();
+        self.streams.retain(|d, s| {
+            needed.contains(d)
+                && s.block == block
+                && !(retry && s.stats.dead.load(Ordering::Relaxed))
+        });
         self.device_status.retain(|d, _| needed.contains(d));
+        let mut opened = false;
         for dev in needed {
             if self.streams.contains_key(&dev) || (!retry && self.device_status.contains_key(&dev))
             {
                 continue;
             }
-            match DeviceStream::open(&dev, rig.sample_rate) {
+            match DeviceStream::open_block(&dev, rig.sample_rate, block) {
                 Ok(s) => {
                     self.device_status.remove(&dev);
                     self.streams.insert(dev, s);
+                    opened = true;
                 }
                 Err(e) => {
                     let status = if e.contains("not found") {
@@ -634,6 +771,14 @@ impl State {
                     self.device_status.insert(dev, status);
                 }
             }
+        }
+        // A new stream starts with a transient and its own lead: the live
+        // controller measures afresh instead of widening its margin for good.
+        if let Some(l) = self.live.as_mut().filter(|_| opened) {
+            l.margin_ns = LIVE_MARGIN0_NS;
+            l.win_start = now_ns() + 3 * LIVE_SETTLE_NS;
+            l.widen_after = l.win_start + LIVE_WARM_NS;
+            l.win_min_ns = i64::MAX;
         }
     }
 
@@ -646,7 +791,7 @@ impl State {
         self.sources
             .iter()
             .filter_map(|s| match &s.state {
-                SourceState::Ready(b) if !b.looped => Some(b.frames as i64),
+                SourceState::Ready(b) if !b.looped && b.live.is_none() => Some(b.frames as i64),
                 _ => None,
             })
             .max()
@@ -676,6 +821,12 @@ impl State {
         }
         a.base_ns = base_ns;
         a.loop_frames = loop_frames;
+        if let Some(l) = &self.live {
+            // Live: the timeline is the capture; play means "on air".
+            a.playing = t.playing && l.ready;
+            a.pos0 = 0;
+            a.host0_ns = l.t0_ns.unwrap_or(0) + l.e_ns + base_ns;
+        }
         if restart || a != self.anchor || sources_changed {
             a.epoch = self.next_epoch();
             self.anchor = a;
@@ -783,6 +934,9 @@ impl State {
                 beat0_s: t.beat0_s,
                 from: "scene".into(),
             });
+        }
+        if let Some(l) = &self.live {
+            return l.grid.clone();
         }
         self.sources.iter().find_map(|s| match &s.state {
             SourceState::Ready(b) => b.grid.clone(),
@@ -933,7 +1087,97 @@ impl State {
             ds.flush();
         }
         self.step_measure();
+        self.step_live();
         let _ = self.tele_tx.send(self.telemetry());
+    }
+
+    /// The live input's latency controller and beat grid (every tick).
+    fn step_live(&mut self) {
+        let sr = self.sr();
+        let now = now_ns();
+        // The least headroom any output callback saw since the last tick.
+        let h = self
+            .streams
+            .values()
+            .map(|ds| ds.stats.headroom.swap(i64::MAX, Ordering::Relaxed))
+            .min()
+            .unwrap_or(i64::MAX);
+        let Some(l) = self.live.as_mut() else {
+            return;
+        };
+        if let Some(t) = l.input.frame0_ns(sr) {
+            l.t_latest = Some(t);
+        }
+        if now >= l.next_mute_check {
+            l.next_mute_check = now + 1_000_000_000;
+            l.muted = devices::muted(&l.input.name);
+        }
+        let mut retune = l.t0_ns.is_none() && l.t_latest.is_some();
+        if l.t0_ns.is_some() && now >= l.win_start && h != i64::MAX {
+            let h_ns = (h as f64 * 1e9 / sr) as i64;
+            l.win_min_ns = l.win_min_ns.min(h_ns);
+            if !l.ready {
+                if now - l.win_start >= LIVE_WARM_NS {
+                    l.e_ns -= l.win_min_ns - l.margin_ns;
+                    l.ready = true;
+                    retune = true;
+                }
+            } else if h_ns < 0 {
+                if now >= l.widen_after {
+                    l.underruns += 1;
+                    l.margin_ns = (l.margin_ns + LIVE_MARGIN_STEP_NS).min(LIVE_MARGIN_MAX_NS);
+                }
+                l.e_ns += l.margin_ns - h_ns;
+                retune = true;
+            } else if now - l.win_start >= LIVE_WINDOW_NS {
+                if l.win_min_ns > l.margin_ns + LIVE_SLACK_NS {
+                    l.e_ns -= l.win_min_ns - l.margin_ns;
+                    retune = true;
+                } else {
+                    l.win_start = now;
+                    l.win_min_ns = i64::MAX;
+                }
+            }
+        }
+        let mut grid_changed = false;
+        if l.ready && now >= l.next_detect {
+            l.next_detect = now + LIVE_DETECT_EVERY_NS;
+            let ring = &l.input.ring;
+            let (start, data) = ring.recent((LIVE_DETECT_S * sr) as usize);
+            if data.len() >= ring.channels * (6.0 * sr) as usize
+                && let Some((bpm, ph)) = crate::beat::detect(&data, ring.channels, sr, None)
+            {
+                let new = Grid {
+                    bpm,
+                    beat0_s: start as f64 / sr + ph,
+                    from: "live".into(),
+                };
+                // Keep a grid that still lands on the beat: every swap nudges the effects.
+                let keep = l.grid.as_ref().is_some_and(|g| {
+                    let beats = (new.beat0_s - g.beat0_s) * g.bpm / 60.0;
+                    (g.bpm - bpm).abs() < 0.5 && (beats - beats.round()).abs() * 60e3 / g.bpm < 25.0
+                });
+                if !keep {
+                    l.grid = Some(new);
+                    grid_changed = true;
+                }
+            }
+        }
+        if retune {
+            // A newer frame-0 estimate moves the anchor's reference, not the
+            // audio: `e` absorbs the move, so the correction above still holds.
+            if let (Some(new), Some(old)) = (l.t_latest, l.t0_ns) {
+                l.e_ns -= new - old;
+            }
+            l.e_ns = l.e_ns.clamp(-LIVE_E_MAX_NS, LIVE_E_MAX_NS);
+            l.t0_ns = l.t_latest;
+            l.win_start = now + LIVE_SETTLE_NS;
+            l.win_min_ns = i64::MAX;
+            self.reanchor(false);
+        }
+        if retune || grid_changed {
+            self.push_plans();
+        }
     }
 
     fn telemetry(&self) -> Telemetry {
@@ -996,6 +1240,12 @@ impl State {
             }
             t.delay_ms = align.delay_ms.get(name).copied();
             t.pos = positions[name];
+            t.lead_ms = self
+                .streams
+                .get(&o.device)
+                .map(|ds| ds.stats.lead_ns.load(Ordering::Relaxed) as f64 * 1e-6)
+                .filter(|&l| l > 0.0)
+                .map(|l| (l * 10.0).round() / 10.0);
             outputs.insert(name.clone(), t);
         }
         let sources = self
@@ -1043,6 +1293,33 @@ impl State {
                 .as_ref()
                 .map(|m| (20.0 * (m.mic_peak.max(1e-9) as f64).log10() * 10.0).round() / 10.0),
             click_bpm: self.click.as_ref().map(|c| c.bpm),
+            live: self.live.as_ref().map(|l| {
+                let lead = self
+                    .streams
+                    .values()
+                    .map(|ds| ds.stats.lead_ns.load(Ordering::Relaxed))
+                    .max()
+                    .unwrap_or(0);
+                let ms = |ns: i64| (ns as f64 * 1e-5).round() / 10.0;
+                let err = l.input.error.lock().ok().and_then(|e| e.clone());
+                LiveTelemetry {
+                    input: l.input.name.clone(),
+                    status: match (err, l.t0_ns, l.ready) {
+                        (Some(e), _, _) => format!("error: {e} (rescan to reopen)"),
+                        _ if l.muted => format!(
+                            "{} is muted in macOS: unmute it in Audio MIDI Setup, or only silence comes in",
+                            l.input.name
+                        ),
+                        (None, None, _) => "waiting for audio".into(),
+                        (None, Some(_), false) => "tuning".into(),
+                        (None, Some(_), true) => "on air".into(),
+                    },
+                    latency_ms: ms(l.e_ns) + align.base_ms,
+                    engine_ms: ms(l.e_ns - lead),
+                    margin_ms: ms(l.margin_ns),
+                    underruns: l.underruns,
+                }
+            }),
             measure: match &self.measure {
                 Some(m) => {
                     let per = m.seconds + SETTLE_NS as f64 * 1e-9;

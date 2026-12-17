@@ -22,11 +22,15 @@ use crate::source::Buffer;
 use cpal::traits::{DeviceTrait, StreamTrait};
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 
-/// Frames per callback asked of every device (Bluetooth already costs
-/// 150–350 ms, so a big block is free and absorbs jitter).
+/// Frames per callback asked of every device for files (Bluetooth already
+/// costs 150–350 ms and files play ahead, so a big block is free and absorbs
+/// jitter); also the most one render pass handles.
 pub const BLOCK: usize = 2048;
+/// The same with a live input: every frame of output buffer is latency
+/// (BlackHole round trip measured 12.2 ms at 256, 7.8 at 128, 6.2 at 64).
+pub const LIVE_BLOCK: usize = 128;
 /// Routes one output can sum.
 pub const MAX_ROUTES: usize = 16;
 const SLIP_MS: f64 = 2.0;
@@ -222,6 +226,12 @@ pub struct StreamStats {
     pub peaks: [AtomicU32; MAX_OUTPUTS_PER_DEVICE],
     pub dead: AtomicBool,
     pub error: Mutex<Option<String>>,
+    /// Live input: the least (captured − needed) frames a callback saw since
+    /// the last read; `i64::MAX` = none. Below 0 = it read past the capture.
+    pub headroom: AtomicI64,
+    /// How far ahead of its callback a block plays (buffer + the latency and
+    /// safety offset macOS reports), ns.
+    pub lead_ns: AtomicI64,
 }
 
 struct Slot {
@@ -366,6 +376,10 @@ impl Callback {
         let frames = data.len() / ch;
         let ts = info.timestamp();
         let _ = self.ts.push((ts.callback.as_nanos() as i64, frames as u32));
+        self.stats.lead_ns.store(
+            ts.playback.as_nanos() as i64 - ts.callback.as_nanos() as i64,
+            Ordering::Relaxed,
+        );
         let plan = self.plan.clone();
         let a = plan.anchor;
         let sr = plan.sr;
@@ -383,6 +397,15 @@ impl Callback {
             self.stats.slips.fetch_add(1, Ordering::Relaxed);
             self.start_xfade(xf);
             self.rh = expected;
+        }
+        // Live: how far the capture is ahead of this block's last frame
+        // (none while the block lies before the input opened).
+        if let Some(need) = a.map(self.rh + frames as i64) {
+            for r in plan.sources.iter().filter_map(|s| s.live.as_ref()) {
+                self.stats
+                    .headroom
+                    .fetch_min(r.written() - need, Ordering::Relaxed);
+            }
         }
 
         let mut off = 0;
@@ -577,6 +600,8 @@ pub struct DeviceStream {
     pub epoch: u64,
     pub channels: usize,
     pub sr: u32,
+    /// Frames per callback asked of the device (it may give another size).
+    pub block: usize,
     pub stats: Arc<StreamStats>,
     pub fit: crate::clock::ClockFit,
     /// Output name → (slot, generation, its device channels).
@@ -590,9 +615,15 @@ pub struct DeviceStream {
 }
 
 impl DeviceStream {
-    /// Open `device` (exact name) at `sr`, f32, with every output channel it
-    /// has, playing silence until the first plan arrives.
+    /// [`open_block`](Self::open_block) with the files' [`BLOCK`].
     pub fn open(device: &str, sr: u32) -> Result<DeviceStream, String> {
+        Self::open_block(device, sr, BLOCK)
+    }
+
+    /// Open `device` (exact name) at `sr`, f32, with every output channel it
+    /// has and `block` frames per callback if it allows, playing silence
+    /// until the first plan arrives.
+    pub fn open_block(device: &str, sr: u32, block: usize) -> Result<DeviceStream, String> {
         let dev = crate::devices::find_output(device)
             .ok_or_else(|| format!("device {device:?} not found"))?;
         let cfgs: Vec<_> = dev
@@ -608,9 +639,9 @@ impl DeviceStream {
         let channels = fit.channels() as usize;
         let buffer_size = match fit.buffer_size() {
             cpal::SupportedBufferSize::Range { min, max }
-                if (*min..=*max).contains(&(BLOCK as u32)) =>
+                if (*min..=*max).contains(&(block as u32)) =>
             {
-                cpal::BufferSize::Fixed(BLOCK as u32)
+                cpal::BufferSize::Fixed(block as u32)
             }
             _ => cpal::BufferSize::Default,
         };
@@ -627,6 +658,8 @@ impl DeviceStream {
             peaks: Default::default(),
             dead: AtomicBool::new(false),
             error: Mutex::new(None),
+            headroom: AtomicI64::new(i64::MAX),
+            lead_ns: AtomicI64::new(0),
         });
         let srf = sr as f64;
         let mut cb = Callback {
@@ -679,6 +712,7 @@ impl DeviceStream {
             epoch,
             channels,
             sr,
+            block,
             stats,
             fit: Default::default(),
             slots: Default::default(),

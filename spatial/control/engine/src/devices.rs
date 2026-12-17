@@ -82,6 +82,18 @@ pub fn find_input(name: &str) -> Option<cpal::Device> {
         .find(|d| device_name(d) == name)
 }
 
+/// The device is muted in macOS (Audio MIDI Setup), input or output side:
+/// a muted loopback (BlackHole) passes only silence.
+#[cfg(target_os = "macos")]
+pub fn muted(name: &str) -> bool {
+    coreaudio::muted(name)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn muted(_name: &str) -> bool {
+    false
+}
+
 /// (device name, kind) for every CoreAudio device.
 #[cfg(target_os = "macos")]
 fn transport_kinds() -> Vec<(String, &'static str)> {
@@ -98,7 +110,7 @@ fn transport_kinds() -> Vec<(String, &'static str)> {
 
 #[cfg(target_os = "macos")]
 mod coreaudio {
-    //! Two read-only property queries; the framework is linked by cpal already.
+    //! Read-only property queries; the framework is linked by cpal already.
     use std::ffi::c_void;
 
     #[repr(C)]
@@ -137,6 +149,9 @@ mod coreaudio {
     /// CoreFoundation); the same name cpal reports.
     const NAME: u32 = fourcc(b"name");
     const TRANSPORT: u32 = fourcc(b"tran");
+    const MUTE: u32 = fourcc(b"mute");
+    const INPUT: u32 = fourcc(b"inpt");
+    const OUTPUT: u32 = fourcc(b"outp");
 
     fn addr(selector: u32) -> Address {
         Address {
@@ -146,7 +161,48 @@ mod coreaudio {
         }
     }
 
+    /// A u32 property of `id`, if it has it.
+    fn read_u32(id: u32, a: &Address) -> Option<u32> {
+        let (mut v, mut n) = (0u32, 4u32);
+        // SAFETY: valid address struct; out points at a u32 and n says so.
+        let st = unsafe {
+            AudioObjectGetPropertyData(
+                id,
+                a,
+                0,
+                std::ptr::null(),
+                &mut n,
+                (&mut v as *mut u32).cast(),
+            )
+        };
+        (st == 0).then_some(v)
+    }
+
+    pub fn muted(name: &str) -> bool {
+        ids_named()
+            .into_iter()
+            .filter(|(_, n)| n == name)
+            .any(|(id, _)| {
+                [INPUT, OUTPUT].into_iter().any(|scope| {
+                    let a = Address {
+                        selector: MUTE,
+                        scope,
+                        element: 0,
+                    };
+                    read_u32(id, &a) == Some(1)
+                })
+            })
+    }
+
     pub fn devices() -> Vec<(String, u32)> {
+        ids_named()
+            .into_iter()
+            .map(|(id, name)| (name, read_u32(id, &addr(TRANSPORT)).unwrap_or(0)))
+            .collect()
+    }
+
+    /// (CoreAudio id, name) of every device.
+    fn ids_named() -> Vec<(u32, String)> {
         let mut size = 0u32;
         // SAFETY: valid address struct and out pointer; sizes come from CoreAudio.
         unsafe {
@@ -192,17 +248,7 @@ mod coreaudio {
                         .ok()?
                         .to_string_lossy()
                         .into_owned();
-                    let mut t = 0u32;
-                    let mut ts = 4u32;
-                    let ok = AudioObjectGetPropertyData(
-                        id,
-                        &addr(TRANSPORT),
-                        0,
-                        std::ptr::null(),
-                        &mut ts,
-                        (&mut t as *mut u32).cast(),
-                    );
-                    Some((name, if ok == 0 { t } else { 0 }))
+                    Some((id, name))
                 })
                 .collect()
         }

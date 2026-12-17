@@ -41,6 +41,10 @@ pub struct Rig {
     /// Keyed by speaker name; order matters (auto-routing pairs groups with
     /// outputs in this order).
     pub outputs: IndexMap<String, Output>,
+    /// Frames per output callback asked of every device; `None` = 2048 for
+    /// files (absorbs jitter, costs nothing: files play ahead) and 128 with
+    /// a live input (each frame of buffer is latency there).
+    pub buffer_frames: Option<u32>,
 }
 
 impl Default for Rig {
@@ -49,6 +53,7 @@ impl Default for Rig {
             sample_rate: 44100,
             mic: None,
             outputs: IndexMap::new(),
+            buffer_frames: None,
         }
     }
 }
@@ -136,13 +141,15 @@ impl Default for Scene {
     }
 }
 
-/// A file stack (`files`: channels side by side, aligned at zero) or a
-/// generator (`generator`: `"click"` or `"pink"`).
+/// A file stack (`files`: channels side by side, aligned at zero), a
+/// generator (`generator`: `"click"` or `"pink"`) or a live input (`input`:
+/// an input device's exact name, e.g. BlackHole carrying Spotify).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
 pub struct SourceSpec {
     pub files: Vec<String>,
     pub generator: Option<String>,
+    pub input: Option<String>,
     /// Generators: channel count (default 2).
     pub channels: Option<u16>,
     /// Click train tempo (default 120).
@@ -343,6 +350,11 @@ impl Session {
                 r.sample_rate
             ));
         }
+        if let Some(b) = r.buffer_frames
+            && !(32..=4096).contains(&b)
+        {
+            return Err(format!("rig.buffer_frames {b} out of range 32–4096"));
+        }
         let mut per_device: IndexMap<&str, Vec<u16>> = IndexMap::new();
         for (name, o) in &r.outputs {
             let at = format!("rig.outputs.{name}");
@@ -400,16 +412,28 @@ impl Session {
         }
         for (i, src) in s.sources.iter().enumerate() {
             let at = format!("scene.sources[{i}]");
-            match (&src.generator, src.files.is_empty()) {
-                (Some(g), true) if g == "click" || g == "pink" => {}
-                (Some(g), true) => {
-                    return Err(format!("{at}.generator {g:?}: use \"click\" or \"pink\""));
-                }
-                (Some(_), false) => {
-                    return Err(format!("{at}: give files or a generator, not both"));
-                }
-                (None, true) => return Err(format!("{at}: needs files or a generator")),
-                (None, false) => {}
+            let kinds = [
+                !src.files.is_empty(),
+                src.generator.is_some(),
+                src.input.is_some(),
+            ];
+            if kinds.iter().filter(|k| **k).count() != 1 {
+                return Err(format!("{at}: give one of files, generator or input"));
+            }
+            if let Some(g) = &src.generator
+                && g != "click"
+                && g != "pink"
+            {
+                return Err(format!("{at}.generator {g:?}: use \"click\" or \"pink\""));
+            }
+            if src.input.as_ref().is_some_and(|i| i.is_empty()) {
+                return Err(format!("{at}.input is empty"));
+            }
+            if src.input.is_some() && s.sources.len() > 1 {
+                // One timeline: a live input's positions are capture time, a file's are its own.
+                return Err(format!(
+                    "{at}: a live input plays alone, remove the other sources"
+                ));
             }
             if let Some(c) = src.channels
                 && !(1..=32).contains(&c)

@@ -4,8 +4,8 @@
 //! at its own position; generators are pre-rendered loops.
 //!
 //! Memory is the cost: 4 bytes × channels × rate × seconds (a 5-minute
-//! 6-channel file at 48 kHz is ~350 MB). A live source later becomes a ring
-//! buffer behind the same `info` + `read` surface.
+//! 6-channel file at 48 kHz is ~350 MB). A live input ([`crate::live`]) is a
+//! ring behind the same `frame_at` + `sample` surface.
 
 use crate::dsp::{Rng, db};
 use crate::session::{Group, SourceSpec};
@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 
 /// A labelled mono or stereo slice of a source: the unit that gets routed.
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -30,17 +31,37 @@ pub struct Buffer {
     /// The beat grid of the first file (none for generators).
     pub grid: Option<crate::beat::Grid>,
     data: Vec<f32>,
+    /// A live input: frames come from this ring, `data` stays empty.
+    pub live: Option<Arc<crate::live::Ring>>,
 }
 
 impl Buffer {
+    /// A live input's ring as a source (pair-in-order groups, no length).
+    pub fn live(ring: Arc<crate::live::Ring>, name: &str) -> Buffer {
+        Buffer {
+            channels: ring.channels,
+            frames: 0,
+            looped: false,
+            groups: pairs(name, 0, ring.channels),
+            grid: None,
+            data: vec![],
+            live: Some(ring),
+        }
+    }
+
     #[inline]
     pub fn sample(&self, frame: usize, ch: usize) -> f32 {
-        self.data[frame * self.channels + ch]
+        match &self.live {
+            Some(r) => r.sample(frame, ch),
+            None => self.data[frame * self.channels + ch],
+        }
     }
     /// The frame to read for source position `pos`, if any.
     #[inline]
     pub fn frame_at(&self, pos: i64) -> Option<usize> {
-        if pos < 0 || self.frames == 0 {
+        if let Some(r) = &self.live {
+            r.frame_at(pos)
+        } else if pos < 0 || self.frames == 0 {
             None
         } else if self.looped {
             Some(pos as usize % self.frames)
@@ -194,6 +215,7 @@ fn file_stack(files: &[String], sr: u32) -> Result<Buffer, String> {
             groups,
             grid,
             data,
+            live: None,
         });
     }
     let channels: usize = decoded.iter().map(|d| d.0).sum();
@@ -217,6 +239,7 @@ fn file_stack(files: &[String], sr: u32) -> Result<Buffer, String> {
         groups,
         grid,
         data,
+        live: None,
     })
 }
 
@@ -364,5 +387,6 @@ fn generator(kind: &str, spec: &SourceSpec, sr: u32) -> Result<Buffer, String> {
         groups: pairs(kind, 0, channels),
         grid: None,
         data,
+        live: None,
     })
 }

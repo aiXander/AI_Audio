@@ -318,8 +318,8 @@ impl App {
     }
 
     /// `load {file}` / `{files: [...]}` (+ optional `groups`) /
-    /// `{generator, ...}` sets the scene's source (routes back to automatic,
-    /// transport stopped at 0);
+    /// `{generator, ...}` / `{input: device}` (a live input) sets the scene's
+    /// source (routes back to automatic, transport stopped at 0);
     /// `{scene: name}` loads a saved scene; `{rig: true}` reloads rig.json.
     fn load(&self, args: &Value, by: &str) -> Result<Value, Fail> {
         if let Some(name) = args.get("scene").and_then(Value::as_str) {
@@ -340,6 +340,8 @@ impl App {
         if let Some(g) = args.get("generator") {
             src = args.clone();
             src["generator"] = g.clone();
+        } else if let Some(i) = args.get("input").and_then(Value::as_str) {
+            src["input"] = json!(i);
         } else {
             let files: Vec<String> = match (args.get("file"), args.get("files")) {
                 (Some(Value::String(f)), _) => vec![f.clone()],
@@ -347,7 +349,11 @@ impl App {
                     .iter()
                     .filter_map(|f| f.as_str().map(String::from))
                     .collect(),
-                _ => return Err(bad("load needs file, files, generator, scene or rig")),
+                _ => {
+                    return Err(bad(
+                        "load needs file, files, generator, input, scene or rig",
+                    ));
+                }
             };
             let mut abs = vec![];
             for f in files {
