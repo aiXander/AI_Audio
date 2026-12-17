@@ -4,7 +4,7 @@
 // routed to it straight from the mixer (those have no puck). Drag a puck to pan it, a speaker to tell the engine where it really is, a source
 // chip from the tray onto the room to place it. While the scene spins, the pucks turn on the beat.
 //
-// The panning law is the engine's (engine/src/pan.rs, DBAP); `shares` below repeats it for drawing
+// The panning law is the engine's (engine/src/pan.rs: DBAP share × level by distance from the listener); `shares` below repeats it for drawing
 // only: the sound is always panned by the engine.
 import { menu } from "/sa3/ui/menu.js";
 import { S, h, patch, cmd, outputs, otele, groups } from "./store.js";
@@ -19,7 +19,12 @@ const blurOf = (spread) => 0.15 + 2.85 * Math.max(0, Math.min(1, spread));
 function shares(p, spk, blur) {
   const g = spk.map((s) => Math.pow((p[0] - s[0]) ** 2 + (p[1] - s[1]) ** 2 + blur * blur, -ROLLOFF / 2));
   const n = Math.hypot(...g) || 1;
-  return g.map((x) => x / n);
+  if (!g.length) return g;
+  // The source's level by its distance from the listener (−6 dB per doubling): full out at the
+  // speakers, louder inside but capped so no speaker goes above a source sitting on it.
+  const R = Math.max(0.5, spk.reduce((a, s) => a + Math.hypot(...s), 0) / spk.length), N2 = R * R / 4;
+  const level = Math.min(Math.sqrt((R * R + N2) / (p[0] ** 2 + p[1] ** 2 + N2)), n / Math.max(...g));
+  return g.map((x) => (x / n) * level);
 }
 
 export function room() {

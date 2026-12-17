@@ -1,12 +1,23 @@
 //! Placing a group in the room: distance-based amplitude panning (DBAP,
 //! Lossius et al. 2009), the law made for irregular layouts with no sweet
-//! spot assumed, such as a few speakers dropped around a living room.
+//! spot assumed, such as a few speakers dropped around a living room, times
+//! the source's distance from the listener.
 //!
-//! Every speaker gets `1 / d^a`, with `d` the distance from the source to
-//! the speaker blurred by `b` (`d = √(dist² + b²)`), normalised so the
-//! squared gains sum to 1 (constant power as it moves). `a` = 9 dB per
-//! doubling of distance, a little more focused than the paper's 6 dB, so a
-//! group on a speaker plays almost only there.
+//! **Share.** Every speaker gets `1 / d^a`, with `d` the distance from the
+//! source to the speaker blurred by `b` (`d = √(dist² + b²)`), normalised so
+//! the squared shares sum to 1. `a` = 9 dB per doubling of distance, a little
+//! more focused than the paper's 6 dB, so a group on a speaker plays almost
+//! only there.
+//!
+//! **Level.** DBAP alone keeps the power constant wherever the source goes.
+//! A real source is quieter the further it is from the listener: the inverse
+//! distance law, −6 dB per doubling, `L = √((R² + N²) / (r² + N²))` with `r`
+//! the source's distance from the listener, `R` the speakers' mean distance
+//! (a source out at the speakers plays at full level) and `N = R/2` the near
+//! field that keeps it finite at the listener (+7 dB at most). The boost
+//! inside the ring is capped so no speaker plays louder than it does with a
+//! source sitting on it (the output limiter has no lookahead); the ratios
+//! between speakers stay DBAP's.
 //!
 //! Coordinates are metres from the listener: x to the right, y to the
 //! front (the sim's azimuth 0 = front, 90 = right).
@@ -41,34 +52,34 @@ pub fn positions(rig: &Rig) -> IndexMap<String, [f64; 2]> {
         .collect()
 }
 
-/// DBAP gains (linear) of a source at `p` over `speakers`, Σg² = 1.
+/// Gains (linear) of a source at `p` over `speakers`: [`dbap_one`] for each.
 pub fn dbap(p: [f64; 2], speakers: &[[f64; 2]], blur: f64) -> Vec<f64> {
-    let mut g: Vec<f64> = speakers
-        .iter()
-        .map(|s| {
-            let d2 = (p[0] - s[0]).powi(2) + (p[1] - s[1]).powi(2) + blur * blur;
-            d2.powf(-ROLLOFF / 2.0)
-        })
-        .collect();
-    let norm = g.iter().map(|x| x * x).sum::<f64>().sqrt().max(1e-12);
-    g.iter_mut().for_each(|x| *x /= norm);
-    g
+    let p = [p[0] as f32, p[1] as f32];
+    let spk: Vec<[f32; 2]> = speakers.iter().map(|s| [s[0] as f32, s[1] as f32]).collect();
+    (0..spk.len()).map(|k| dbap_one(p, &spk, k, blur as f32) as f64).collect()
 }
 
-/// The gain of speaker `k` alone, for the realtime callback (no allocation).
+/// The gain of speaker `k` alone: its DBAP share times the source's level by
+/// its distance from the listener (see the module doc). Allocation-free, for
+/// the realtime callback.
 #[inline]
 pub fn dbap_one(p: [f32; 2], speakers: &[[f32; 2]], k: usize, blur: f32) -> f32 {
-    let mut sum = 0f32;
-    let mut mine = 0f32;
+    let (mut sum, mut max, mut mine, mut ring) = (0f32, 0f32, 0f32, 0f32);
     for (i, s) in speakers.iter().enumerate() {
         let d2 = (p[0] - s[0]).powi(2) + (p[1] - s[1]).powi(2) + blur * blur;
         let g = d2.powf(-(ROLLOFF as f32) / 2.0);
         sum += g * g;
+        max = max.max(g);
+        ring += s[0].hypot(s[1]);
         if i == k {
             mine = g;
         }
     }
-    mine / sum.sqrt().max(1e-12)
+    let norm = sum.sqrt().max(1e-12);
+    let r = (ring / speakers.len().max(1) as f32).max(0.5);
+    let near2 = r * r / 4.0;
+    let level = ((r * r + near2) / (p[0] * p[0] + p[1] * p[1] + near2)).sqrt();
+    mine / norm * level.min(norm / max.max(1e-12))
 }
 
 /// `p` turned clockwise around the listener by `turns` (1 = a full turn).
@@ -85,33 +96,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dbap_keeps_power_and_follows_the_source() {
-        // The sim's three speakers: front, back-left, back-right.
+    fn gain_follows_the_source_and_its_distance() {
+        // The sim's three speakers: front, back-left, back-right, 1.8 m out.
         let az = |deg: f64| {
             let r = deg.to_radians();
             [1.8 * r.sin(), 1.8 * r.cos()]
         };
         let spk = [az(0.0), az(-120.0), az(120.0)];
-        for p in [[0.0, 0.0], [0.0, 1.8], [1.0, -0.5], [-3.0, 2.0]] {
+        let power = |g: &[f64]| g.iter().map(|x| x * x).sum::<f64>();
+        let db = |x: f64| 10.0 * x.log10();
+        // Out at the speakers' distance: full level, power 1, wherever it is.
+        for p in [az(0.0), az(60.0), az(200.0)] {
             for spread in [0.0, 0.5, 1.0] {
                 let g = dbap(p, &spk, blur(spread));
-                let power: f64 = g.iter().map(|x| x * x).sum();
-                assert!((power - 1.0).abs() < 1e-9, "power {power} at {p:?}");
-                // The realtime path computes the same law.
-                for (k, gk) in g.iter().enumerate() {
-                    let rt = dbap_one(
-                        [p[0] as f32, p[1] as f32],
-                        &spk.map(|s| [s[0] as f32, s[1] as f32]),
-                        k,
-                        blur(spread) as f32,
-                    );
-                    assert!((rt as f64 - gk).abs() < 1e-4);
-                }
+                assert!((power(&g) - 1.0).abs() < 1e-4, "power at {p:?}");
             }
         }
-        // At the listener all three are equidistant: equal gains.
-        let g = dbap([0.0, 0.0], &spk, blur(0.0));
-        assert!(g.iter().all(|x| (x - 1.0 / 3f64.sqrt()).abs() < 1e-9));
+        // Further out: −6 dB per doubling of distance, give or take the near field.
+        let far = db(power(&dbap([0.0, 7.2], &spk, blur(0.2))));
+        let farther = db(power(&dbap([0.0, 14.4], &spk, blur(0.2))));
+        assert!(far < -9.0 && (far - farther - 6.0).abs() < 0.5, "{far} {farther}");
+        // At the listener: equal gains, louder than out at the ring, but no
+        // speaker above the 1.0 a source sitting on it gets.
+        let g = dbap([0.0, 0.0], &spk, blur(0.2));
+        assert!(g.iter().all(|x| (x - g[0]).abs() < 1e-6) && power(&g) > 2.0);
+        assert!(g[0] <= 1.0 + 1e-6);
         // On a speaker, focused: that speaker carries nearly everything
         // (others ≥ 20 dB down); spread fills the room again.
         let g = dbap(spk[0], &spk, blur(0.0));
