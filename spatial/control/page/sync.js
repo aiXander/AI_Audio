@@ -2,8 +2,10 @@
 // sync, a flam = not), a trim per speaker tuned by ear (±1 / ±10 ms, or drag the number), and
 // Measure gap: the Mac's mic records the click while one speaker plays at a time, and the page
 // offers trims that line them up. "Lock in" stamps each speaker's calibration with the time and
-// its stream, so a reconnect reads as stale. Full sweep calibration comes later.
-import { S, h, patch, patchSoon, cmd, enabledOutputs, otele, statusClass, fmtMs, ago, scrub, toast } from "./store.js";
+// its stream, so a reconnect reads as stale. M mutes a speaker (the same mute as Play's strip),
+// so the click can be heard on fewer speakers. Full sweep calibration comes later.
+import { S, h, patch, patchSoon, cmd, enabledOutputs, otele, strip, statusClass, fmtMs, ago, scrub, toast } from "./store.js";
+import { toggleMute } from "./actions.js";
 
 let root = null, sig = "";
 const BPMS = [60, 90, 120];
@@ -90,7 +92,11 @@ function trimRow(name, o) {
   const cal = o.calibration || {};
   const lock = t?.stale ? h("span.ui-chip.warn", { title: "this speaker's stream reopened since you locked in" }, "stale")
     : cal.at ? h("span.ui-chip.ok", { title: `locked in ${cal.at}` }, "locked") : null;
-  return h("div.row", {},
+  const muted = strip(name).mute;
+  const mute = h("button.ui-btn.ms.mute" + (muted ? ".on" : ""), { title: muted ? "muted: click to hear this speaker again" : "mute this speaker (the click too), to hear the others alone",
+    "aria-pressed": muted ? "true" : "false", onclick: () => toggleMute(name) }, "M");
+  return h("div.row", { style: muted ? { opacity: ".55" } : {} },
+    mute,
     h("span.dot." + (statusClass(t) || "x"), { "data-dot": name, title: t?.status || "" }),
     h("div.grow", {}, h("div.name", {}, name), h("div.sub", {}, `${t?.kind || o.kind || ""}${t?.delay_ms != null ? ` · delayed ${t.delay_ms.toFixed(1)} ms` : ""}`)),
     lock,
@@ -124,7 +130,7 @@ function advanced() {
 function draw(force = false) {
   if (!root || !S.doc || !S.tele) return;
   const m = S.tele.measure;
-  const key = JSON.stringify([S.doc.rig, S.tele.click_bpm, m && { r: m.running, o: m.output, d: m.done_at, e: m.error },
+  const key = JSON.stringify([S.doc.rig, enabledOutputs().map(([n]) => strip(n).mute), S.tele.click_bpm, m && { r: m.running, o: m.output, d: m.done_at, e: m.error },
     enabledOutputs().map(([n]) => [otele(n)?.status, otele(n)?.stale, otele(n)?.delay_ms])]);
   if (!force && key === sig) return;
   if (root.querySelector(".val.drag") || root.contains(document.activeElement) && document.activeElement.matches("input")) return;
@@ -138,7 +144,7 @@ function draw(force = false) {
   const allLocked = outs.length && outs.every(([n, o]) => o.calibration?.at && !otele(n)?.stale);
   root.replaceChildren(
     h("div.lead", {}, h("b", {}, "Make the speakers sound as one. "), "Play the click: one click means in sync, a double \"tk-tk\" means one speaker is late. Measure the gap with the Mac's mic, or nudge a speaker by ear (+ plays it later)."),
-    h("div.card.clickbig", {}, clickBtn, tempo, h("span.hint", { style: { flex: "1" } }, on ? "The click replaces the music on every speaker, effects bypassed. Mute a speaker in Play to hear one alone. Play turns the click off." : "Plays on every speaker at once. Stops the music."),
+    h("div.card.clickbig", {}, clickBtn, tempo, h("span.hint", { style: { flex: "1" } }, on ? "The click replaces the music on every speaker, effects bypassed. Mute a speaker (M) to hear the others alone. Play turns the click off." : "Plays on every speaker at once. Stops the music."),
       h("button.ui-btn" + (allLocked ? "" : ".primary"), { disabled: !outs.length, onclick: lockIn, title: "these speakers sound together: remember it for this session" }, allLocked ? "✓ Locked in" : "Lock in")),
     h("div.card", {}, h("header", {}, h("h3", {}, "Speakers"), h("span.grow"), h("span.hint", {}, "trim: drag the number, or step it")),
       outs.length ? h("div.rows", {}, ...outs.map(([n, o]) => trimRow(n, o))) : h("div.empty", {}, "Add speakers in step 1 first.")),
