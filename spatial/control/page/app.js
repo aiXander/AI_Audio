@@ -1,6 +1,8 @@
 // Spatial control room page (spec 04 *The page*): three steps across the top (Speakers, Sync,
-// Perform), each ticked when satisfied; the page opens on the first one that isn't. Header: a mini
-// transport, "Muted · unmute" while Panic holds, the master level, the APC mini's state and Panic. Keys: space play/pause, Esc panic, ⌘S save scene,
+// Perform), each ticked when satisfied; the page opens on the first one that isn't. One sticky top
+// bar: the steps, the current view's own bar controls (Perform's deck: view.bar()), a mini transport
+// on the other steps, "Muted · unmute" while Panic holds, the master level, the APC mini's state and
+// Panic. Keys: space play/pause, Esc panic, ⌘S save scene,
 // T tap tempo, R spin on/off, ← → morph, 1/2/3 steps, ? help.
 import { bind } from "/sa3/ui/shortcuts.js";
 import { S, on, connect, enabledOutputs, otele, fmtTime, fmtDb, h, loadDevices, toast, cmd, patchSoon } from "./store.js";
@@ -20,6 +22,7 @@ const STEPS = [
 ];
 const main = document.getElementById("main");
 const nav = document.querySelector(".steps");
+const barslot = document.getElementById("barslot");
 let current = null;
 
 function show(key) {
@@ -30,6 +33,7 @@ function show(key) {
   document.body.dataset.step = st.key;
   history.replaceState(null, "", "#" + st.key);
   main.replaceChildren(st.view.el());
+  barslot.replaceChildren(...(st.view.bar ? [st.view.bar()] : []));
   st.view.show?.();
   drawNav();
 }
@@ -50,7 +54,7 @@ const mini = document.getElementById("mini");
 const unmute = document.getElementById("unmute");
 unmute.onclick = () => cmd("unpanic").catch(() => {});
 
-// Master level, always in reach (Perform has the same fader).
+// Master level, always in reach: the page's only master fader.
 const hm = document.getElementById("hmaster"), hmv = document.getElementById("hmaster-v");
 hm.oninput = () => { hmv.textContent = fmtDb(+hm.value); patchSoon({ scene: { master_db: +hm.value } }); };
 function drawMaster() {

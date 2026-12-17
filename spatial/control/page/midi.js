@@ -126,7 +126,7 @@ function lights() {
       if (!n) return led(note, [0x90, 0]);
       let on;
       if (what === "mute") on = strip(n).mute;
-      else if (what === "solo") on = strip(n).solo;
+      else if (what === "solo") on = A.isSolo(n);
       else if (what === "throw") on = n in throwFrom;
       else on = A.fxOf(n)[what].on;
       // mk2: an effect that is on pulses with what it does to the sound (brightness = channel)

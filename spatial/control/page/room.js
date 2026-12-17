@@ -8,7 +8,7 @@
 // only: the sound is always panned by the engine.
 import { menu } from "/sa3/ui/menu.js";
 import { S, h, patch, cmd, outputs, otele, groups } from "./store.js";
-import { spinTurns, rotate, place, unplace, setSpread, toggleMute, toggleSolo } from "./actions.js";
+import { spinTurns, rotate, place, unplace, setSpread, toggleMute, toggleSolo, isSolo } from "./actions.js";
 
 const COLORS = ["#a99cff", "#5ed1b5", "#ffb86b", "#7fc8ff", "#ff8fa3", "#e2d36b", "#7ee2a0", "#d29cff"];
 /** A group's colour: stable by its order in the source. */
@@ -185,9 +185,9 @@ export function room() {
     c.textAlign = "center"; c.font = "600 12px Inter, sans-serif"; c.fillStyle = on ? "#e8e8f0" : "#5d5d6c";
     c.fillText(n, x, y + 34);
     let ty = y + 48;
-    const tag = !on ? "off" : !ok ? (t?.status || "…").split(" ")[0] : st?.mute ? "muted" : st?.solo ? "solo" : !heard.length ? "silent" : "";
+    const tag = !on ? "off" : !ok ? (t?.status || "…").split(" ")[0] : st?.mute ? "muted" : !heard.length ? "silent" : "";
     c.font = "500 10.5px Inter, sans-serif";
-    if (tag) { c.fillStyle = tag === "solo" ? "#7ee2a0" : tag === "muted" ? "#ffb86b" : tag === "silent" ? "#5d5d6c" : "#ff6b81"; c.fillText(tag, x, ty); ty += 13; }
+    if (tag) { c.fillStyle = tag === "muted" ? "#ffb86b" : tag === "silent" ? "#5d5d6c" : "#ff6b81"; c.fillText(tag, x, ty); ty += 13; }
     if (ok) for (const f of feeds.filter((f) => f.routed)) {
       c.fillStyle = hexA(colorOf(f.label), 0.95);
       c.fillText(f.label.length > 22 ? f.label.slice(0, 21) + "…" : f.label, x, ty); ty += 13;
@@ -281,7 +281,7 @@ export function room() {
       menu(e.clientX, e.clientY, [{ head: `${n}: drag it to where it stands` },
         { label: "Identify (a noise burst)", fn: () => cmd("identify", { output: n }).catch(() => {}) },
         { label: st.mute ? "Unmute" : "Mute", fn: () => toggleMute(n) },
-        { label: st.solo ? "Unsolo" : "Solo", fn: () => toggleSolo(n) },
+        { label: isSolo(n) ? "Unsolo (mutes back as they were)" : "Solo (mute the others)", fn: () => toggleSolo(n) },
         "-", { label: "Back to the default ring", disabled: !S.doc.rig.outputs[n]?.pos, fn: () => patch({ rig: { outputs: { [n]: { pos: null } } } }) }]);
     }
   }

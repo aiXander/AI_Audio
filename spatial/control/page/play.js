@@ -1,5 +1,6 @@
-// Step 3, Perform: the instrument. A deck (load, transport on a waveform with the beat grid, tempo
-// with tap, loop, master), the source tray, the room map (room.js: place a source and it pans by
+// Step 3, Perform: the instrument. A deck in the page's sticky top bar (play, time, the source and
+// its loader, loop, tempo with tap, scenes; the waveform with the beat grid as a scrub strip along
+// the bar's bottom edge; the master is the bar's own), the source tray, the room map (room.js: place a source and it pans by
 // distance; spin turns the placed sources on the beat), and one performance strip per speaker:
 // three beat-synced FX pads (Trem, Gate, Sweep), the band-pass filter, Space (reverb), fader with
 // meter, mute, solo. The morph crossfades two saved mixes (levels, filters, reverb, positions).
@@ -10,12 +11,13 @@
 import { menu } from "/sa3/ui/menu.js";
 import { modal } from "/sa3/ui/modal.js";
 import { icon } from "/sa3/ui/icons.js";
-import { S, h, patch, patchSoon, cmd, enabledOutputs, otele, strip, routes, groups, statusClass, fmtTime, fmtDb, ago, toast, loadDevices } from "./store.js";
+import { S, h, patch, cmd, enabledOutputs, otele, strip, routes, groups, statusClass, fmtTime, fmtDb, ago, toast, loadDevices } from "./store.js";
 import * as A from "./actions.js";
 import { room, colorOf } from "./room.js";
 import { knob, band } from "./widgets.js";
 
 let root = null, sceneName = "", built = "", live = null, loop = 0;
+const deck = h("section.deck", { "aria-label": "track and transport" }); // app.js mounts it in the top bar
 const map = room();
 
 // ---- routing (the mixer side: a chip dropped on a strip) ----
@@ -127,7 +129,7 @@ function stripCard(name, o) {
   }, f.label)));
 
   const filt = band({ hp: st.hp_hz, lp: st.lp_hz, onInput: (hp, lp) => A.setBand(name, hp, lp),
-    title: "Band-pass: drag an edge to move it (all the way out = off); drag inside to slide the band (sideways) or narrow it (up/down); wheel narrows. ⇧ fine, double-click flat." });
+    title: "Band-pass. Drag an edge to move it (all the way out = off). Drag inside the band: sideways slides it, up/down narrows it. Release keeps the setting, Esc undoes the drag. Click, then wheel narrows. ⇧ fine, double-click flat." });
   const space = knob({ label: "Space", value: st.reverb, reset: 0, format: (v) => (v < 0.005 ? "dry" : Math.round(v * 100) + "%"),
     title: "Reverb: how much of this speaker is room. Double-click: dry.", onInput: (v) => A.setSpace(name, v) });
   const dbv = h("span.db", {}, fmtDb(st.gain_db));
@@ -135,10 +137,10 @@ function stripCard(name, o) {
     oninput: (e) => { dbv.textContent = fmtDb(+e.target.value); A.setGain(name, +e.target.value); },
     ondblclick: (e) => { e.target.value = 0; dbv.textContent = fmtDb(0); A.setGain(name, 0, false); } });
   const mute = h("button.ui-btn.ms.mute" + (st.mute ? ".on" : ""), { title: "mute", "aria-pressed": st.mute ? "true" : "false", onclick: () => A.toggleMute(name) }, "M");
-  const solo = h("button.ui-btn.ms.solo" + (st.solo ? ".on" : ""), { title: "solo", "aria-pressed": st.solo ? "true" : "false", onclick: () => A.toggleSolo(name) }, "S");
+  const soloed = A.isSolo(name);
+  const solo = h("button.ui-btn.ms.solo" + (soloed ? ".on" : ""), { title: soloed ? "unsolo: the mutes go back as they were" : "solo: mute every other speaker", "aria-pressed": soloed ? "true" : "false", onclick: () => A.toggleSolo(name) }, "S");
   const cal = o.calibration || {};
-  const anySolo = enabledOutputs().some(([n]) => strip(n).solo);
-  const card = h("section.pstrip" + (st.mute || (anySolo && !st.solo) ? ".dim" : ""), { "aria-label": `speaker ${name}` },
+  const card = h("section.pstrip" + (st.mute ? ".dim" : ""), { "aria-label": `speaker ${name}` },
     h("header", {}, h("span.dot." + (statusClass(t) || "x"), { "data-dot": name, title: t?.status || "" }), h("b.name", {}, name),
       h("span.meta", {}, t?.kind || o.kind || "",
         t?.status && !t.status.startsWith("ok") ? h("span.ui-chip.bad", {}, t.status) : null,
@@ -406,12 +408,12 @@ function structureKey() {
     sc.routes, (t.routes || []).map((r) => [r.from, r.to, r.panned ? r.gain_db > -12 : r.gain_db]), Object.keys(sc.objects || {}), sc.sources,
     !!sc.snapshots?.A, !!sc.snapshots?.B, !sc.spin, sc.spin < 0, A.grid().from, Math.round(A.grid().bpm * 10),
     outs.map(([n]) => { const o = otele(n); return [o?.status, o?.stale, o?.kind, o?.underruns, o?.slips]; }),
-    outs.map(([n]) => { const s = strip(n); return [s.mute, s.solo, Object.values(A.fxOf(n)).map((f) => f.on)]; })]);
+    outs.map(([n]) => { const s = strip(n); return [s.mute, Object.values(A.fxOf(n)).map((f) => f.on)]; })]);
 }
 
 // A rebuild makes a new rack, scrolled to the top. So it keeps the old rack's offset, and waits while
 // the rack is being scrolled (a rebuild mid-swipe kills the trackpad's momentum), retrying once it stops.
-let rackTop = 0, rackScrollAt = 0, rackRetry = 0;
+let rackTop = 0, rackScrollAt = -Infinity, rackRetry = 0; // not 0: performance.now() starts at page load, and the first draw must not wait
 const RACK_SETTLE_MS = 250;
 function onRackScroll(e) {
   rackTop = e.target.scrollTop;
@@ -433,12 +435,7 @@ function draw(force = false) {
   const playing = t.playing;
   const src = t.sources[0];
   const status = !src ? "" : src.status === "ready" ? "" : src.status;
-  const master = h("input", { type: "range", min: -60, max: 6, step: 0.5, value: sc.master_db, "aria-label": "master level",
-    title: "master level. Run near 0 dB with the speakers turned down: less hiss than a quiet signal into loud speakers.",
-    oninput: (e) => { live.mv.textContent = fmtDb(+e.target.value); patchSoon({ scene: { master_db: +e.target.value } }); } });
-  live.master = master; live.mv = h("span.v", {}, fmtDb(sc.master_db));
-  const loopBtn = h("button.ui-btn" + (S.doc.transport.loop ? ".on" : ""), { title: "loop the track", "aria-pressed": S.doc.transport.loop ? "true" : "false", onclick: () => patch({ transport: { loop: !S.doc.transport.loop } }), html: icon("loop") + "Loop" });
-  live.loop = loopBtn;
+  const loopBtn = h("button.ui-btn.iconbtn" + (S.doc.transport.loop ? ".on" : ""), { title: "loop the track", "aria-label": "loop", "aria-pressed": S.doc.transport.loop ? "true" : "false", onclick: () => patch({ transport: { loop: !S.doc.transport.loop } }), html: icon("loop") });
   const gs = groups();
   const placed = placedSet();
   const tray = h("div.tray", {}, h("span.flabel", {}, "Sources"),
@@ -468,22 +465,17 @@ function draw(force = false) {
   const outs = enabledOutputs();
   const empty = !src;
   map.touch();
+  const files = (sc.sources?.[0]?.files || []).join("\n");
+  deck.replaceChildren(...[
+    h("button.ui-btn.playbtn" + (playing ? ".on" : ".primary"), { title: "play / pause (space)", "aria-label": playing ? "pause" : "play", disabled: !src, onclick: A.togglePlay, html: icon(playing ? "pause" : "play") }),
+    (live.time = h("span.time", {}, " ")),
+    h("button.ui-btn.srcbtn" + (empty ? ".primary" : ""), { onclick: loadDialog, title: (files ? files + "\n\n" : "") + "load a track, a test signal or a live input" },
+      h("span", {}, empty ? "Load track" : sourceTitle()), h("i", {}, "▾")),
+    status ? h("span.ui-chip" + (status.startsWith("error") ? ".bad" : ".dim"), {}, status) : null,
+    sc.sources?.[0]?.input ? null : loopBtn, tempoBlock(),
+    h("button.ui-btn", { onclick: scenesMenu, title: sceneName ? `scene ${sceneName} (loaded or saved last): open another, or save (⌘S)` : "open a saved scene, or save this one (⌘S)" }, sceneName ? h("span.ui-chip.accent", {}, sceneName) : "Scenes", "▾"),
+    waveBox()].filter(Boolean)); // the DOM, unlike h(), would print a null as "null"
   root.replaceChildren(
-    h("section.deck", { "aria-label": "track and transport" },
-      h("div.srcbar", {},
-        h("button.ui-btn" + (empty ? ".primary" : ""), { onclick: loadDialog }, "Load track"),
-        h("span.title", { title: (sc.sources?.[0]?.files || []).join("\n") }, sourceTitle()),
-        status ? h("span.ui-chip" + (status.startsWith("error") ? ".bad" : ".dim"), {}, status) : null,
-        sceneName ? h("span.ui-chip.accent", { title: "the scene you loaded or saved last" }, sceneName) : null,
-        h("span.grow"),
-        h("button.ui-btn", { onclick: scenesMenu }, "Scenes ▾"),
-        h("button.ui-btn", { onclick: save, title: "save the scene (⌘S)" }, "Save")),
-      h("div.transport", {},
-        h("button.ui-btn.playbtn" + (playing ? ".on" : ".primary"), { title: "play / pause (space)", "aria-label": playing ? "pause" : "play", disabled: !src, onclick: A.togglePlay, html: icon(playing ? "pause" : "play") }),
-        (live.time = h("span.time", {}, " ")),
-        waveBox(), sc.sources?.[0]?.input ? null : loopBtn, tempoBlock(),
-        h("div.master", {}, h("span.flabel", {}, "Master"), master, live.mv)),
-      t.click_bpm ? h("div.hint", { style: { color: "var(--warn)" } }, `The sync click is playing instead of the track (${t.click_bpm} bpm). Play turns it off.`) : null),
     h("section.traycard", { "aria-label": "sources" }, tray),
     h("div.stage", {},
       h("section.roomcard", { "aria-label": "the room" }, map.el,
@@ -506,7 +498,6 @@ function values() {
     s.space.set(st.reverb);
     if (document.activeElement !== s.fader) { s.fader.value = Math.max(-60, st.gain_db); s.dbv.textContent = fmtDb(st.gain_db); }
   }
-  if (live.master && document.activeElement !== live.master) { live.master.value = S.doc.scene.master_db; live.mv.textContent = fmtDb(S.doc.scene.master_db); }
   if (live.xfader && document.activeElement !== live.xfader) live.xfader.value = A.morphX();
   if (live.spin && document.activeElement !== live.spin && A.spinSpeed()) { live.spin.value = A.spinSpeed(); live.spinv.textContent = fmtSpin(A.spinSpeed()); }
   if (live.xfader) { const x = A.morphX(); live.mslots?.forEach((el, i) => el.classList.toggle("at", Math.abs(x - i) < 0.005)); }
@@ -545,13 +536,14 @@ function tele() {
   if (S.teleStruct) draw();
   const msg = live?.waveBox?.querySelector(".msg");
   const lv = S.tele.live;
-  if (msg) msg.textContent = lv ? `live · ${lv.status}${lv.status === "on air" ? ` · ${Math.round(lv.latency_ms)} ms from the input to the room (engine ${lv.engine_ms.toFixed(1)} ms)` : ""}`
+  if (msg) msg.textContent = S.tele.click_bpm ? `the sync click is playing instead of the track (${S.tele.click_bpm} bpm) · Play turns it off` : lv ? `live · ${lv.status}${lv.status === "on air" ? ` · ${Math.round(lv.latency_ms)} ms from the input to the room (engine ${lv.engine_ms.toFixed(1)} ms)` : ""}`
     : S.tele.duration_s ? "" : S.tele.sources[0]?.status === "loading" ? "decoding…" : S.tele.sources.length ? "" : "no track";
   for (const [n] of enabledOutputs()) { const d = root.querySelector(`[data-dot="${CSS.escape(n)}"]`); if (d) d.className = "dot " + statusClass(otele(n)); }
 }
 
 export const play = {
   el() { root = h("div.view.perform"); built = ""; draw(); return root; },
+  bar: () => deck,
   show() { cancelAnimationFrame(loop); loop = requestAnimationFrame(animate); },
   hide() { cancelAnimationFrame(loop); },
   doc: () => draw(),

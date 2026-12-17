@@ -11,11 +11,18 @@
 <style>
   /* spatial control room: page layout only; colours, buttons, chips, modals come from the SA3 kit */
   body { overflow-y: auto; }
-  .ui-shell { position: sticky; top: 0; z-index: 20; }
+  /* one sticky bar: steps, the view's controls (Perform's deck), master, Panic; it wraps when narrow.
+     Perform's waveform is a scrub strip along its bottom edge. */
+  .ui-shell { position: sticky; top: 0; z-index: 20; height: auto; min-height: 48px; flex-wrap: wrap; row-gap: 6px; gap: 10px; padding: 6px 14px; }
+  .ui-shell .right { gap: 8px; }
+  @media (max-width: 1400px) { .ui-shell .brand { font-size: 0; gap: 0; } }
+  .ui-shell:has(.wave) { padding-bottom: 32px; }
+  .barslot, .ui-shell .deck { display: contents; }
+  body[data-step="play"] #mini { display: none; }
   .ui-shell .brand i { background: conic-gradient(from 200deg, #5ed1b5, #a99cff, #ffb86b, #5ed1b5); border-radius: 99px; }
   #midi.on { border-color: var(--ok); color: var(--ok); }
   .steps { display: flex; gap: 4px; }
-  .steps a { display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 8px; border-radius: 99px; color: var(--text-2); text-decoration: none; cursor: pointer; }
+  .steps a { display: flex; align-items: center; gap: 8px; padding: 5px 11px 5px 7px; border-radius: 99px; color: var(--text-2); text-decoration: none; cursor: pointer; }
   .steps a:hover { background: var(--panel-2); color: var(--text); }
   .steps a.on { background: var(--accent-bg); color: var(--accent-2); }
   .steps a b { width: 20px; height: 20px; border-radius: 99px; display: grid; place-items: center; font-size: 11px; background: var(--panel-3); color: var(--muted); }
@@ -28,7 +35,7 @@
   .ui-btn.panic:hover { background: rgba(255, 107, 129, .16); }
   .ui-btn.panic.on { background: rgba(255, 107, 129, .22); color: #fff; }
   .hmaster { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted, #9aa); }
-  .hmaster input { width: 90px; }
+  .hmaster input { width: 90px; accent-color: var(--accent); }
   .hmaster #hmaster-v { width: 52px; font-variant-numeric: tabular-nums; }
 
   main { max-width: 1240px; margin: 0 auto; padding: 22px 20px 60px; }
@@ -94,34 +101,29 @@
   .grow { flex: 1; }
   .flabel { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
   .perform { gap: 14px; }
-  .deck, .traycard, .roomcard, .pstrip { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-l); }
-  .deck { padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; }
+  .traycard, .roomcard, .pstrip { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-l); }
   .srcbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .srcbar .title { font-weight: 600; max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .transport { display: grid; grid-template-columns: auto auto minmax(160px, 1fr) auto auto auto; gap: 14px; align-items: center; }
-  .playbtn { width: 44px; height: 44px; border-radius: 99px; justify-content: center; padding: 0; }
-  .playbtn svg { width: 18px; height: 18px; }
-  .time { font-family: var(--mono); font-size: 13px; color: var(--text-2); white-space: nowrap; min-width: 112px; font-variant-numeric: tabular-nums; }
-  .wave { position: relative; height: 46px; border-radius: var(--r-m); background: #0d0d12; border: 1px solid var(--line); cursor: pointer; overflow: hidden; }
+  .playbtn { width: 32px; height: 32px; border-radius: 99px; justify-content: center; padding: 0; }
+  .playbtn svg { width: 15px; height: 15px; }
+  .iconbtn { width: 28px; justify-content: center; padding: 0; }
+  .time { font-family: var(--mono); font-size: 12.5px; color: var(--text-2); white-space: nowrap; min-width: 124px; font-variant-numeric: tabular-nums; }
+  .srcbtn { flex: 1 1 0; min-width: 90px; max-width: 300px; font-weight: 600; } /* basis 0: it fills what is left instead of wrapping the bar */
+  .srcbtn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .srcbtn i { font-style: normal; font-weight: 400; color: var(--muted); }
+  .deck .ui-chip.accent { margin: 0 -2px; }
+  .wave { position: absolute; left: 0; right: 0; bottom: 0; height: 26px; background: #09090d; border-top: 1px solid var(--line); cursor: pointer; overflow: hidden; }
   .wave canvas { width: 100%; height: 100%; display: block; }
   .wave .head { position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: var(--accent-2); box-shadow: 0 0 10px rgba(196, 187, 255, .9); pointer-events: none; will-change: transform; }
-  .wave .msg { position: absolute; inset: 0; display: grid; place-items: center; font-size: 12px; color: var(--muted); pointer-events: none; }
+  .wave .msg { position: absolute; inset: 0; display: grid; place-items: center; font-size: 11.5px; color: var(--muted); pointer-events: none; }
   .tempo { display: flex; align-items: center; gap: 8px; }
   .tempo .bpm { display: inline-flex; align-items: baseline; gap: 4px; border: 1px solid var(--line-2); background: #0d0d12; border-radius: var(--r-s); padding: 3px 8px; cursor: pointer; color: var(--text); }
   .tempo .bpm:hover { border-color: var(--accent); }
-  .tempo .bpm b { font-family: var(--mono); font-size: 16px; font-weight: 500; font-variant-numeric: tabular-nums; }
+  .tempo .bpm b { font-family: var(--mono); font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums; }
   .tempo .bpm span { font-size: 11px; color: var(--muted); }
   .beats { display: inline-flex; gap: 4px; }
   .beats i { width: 6px; height: 6px; border-radius: 99px; background: var(--panel-3); transition: background .06s; }
   .beats i.on { background: var(--accent-2); box-shadow: 0 0 6px rgba(196, 187, 255, .8); }
   .beats i:first-child.on { background: #fff; }
-  .master { display: flex; align-items: center; gap: 8px; }
-  .master input { width: 110px; accent-color: var(--accent); }
-  .master .v { font-family: var(--mono); font-size: 12px; color: var(--text-2); width: 62px; white-space: nowrap; }
-  @media (max-width: 1100px) {
-    .transport { grid-template-columns: auto auto minmax(0, 1fr); }
-    .transport .wave { grid-column: 1 / -1; order: 5; }
-  }
 
   .traycard { padding: 10px 12px; }
   .tray { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 28px; }
@@ -196,6 +198,8 @@
   .band .b-label { font-size: 11px; color: var(--muted); }
   .band .b-out { font-family: var(--mono); font-size: 11px; color: var(--text-2); white-space: nowrap; }
   .band.idle .b-out { color: var(--dim); }
+  .band.drag .b-out { color: var(--accent-2); }
+  .band .b-label[title] { cursor: help; }
   .band svg { flex: 1; min-height: 0; width: 100%; display: block; background: #0d0d12; border: 1px solid var(--line); border-radius: var(--r-s); }
   .band:hover svg, .band.drag svg { border-color: var(--line-2); }
   .band .b-grid { stroke: rgba(255, 255, 255, .05); stroke-width: 1; }
@@ -244,6 +248,7 @@
 <header class="ui-shell">
   <div class="brand"><i></i>Spatial</div>
   <nav class="steps"></nav>
+  <div class="barslot" id="barslot"></div>
   <div class="right">
     <span class="mini" id="mini"></span>
     <button class="ui-btn small panic on" id="unmute" hidden title="Panic silenced every speaker: sound again (Play, the click and Identify also do this)">Muted · unmute</button>

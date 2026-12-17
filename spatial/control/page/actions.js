@@ -45,7 +45,26 @@ export const autoTempo = () => patch({ scene: { tempo: null } });
 // ---- speakers ----
 export const setGain = (name, db, soon = true) => setStrip(name, { gain_db: db <= -60 ? -120 : Math.round(db * 2) / 2 }, soon);
 export const toggleMute = (name) => setStrip(name, { mute: !strip(name).mute });
-export const toggleSolo = (name) => setStrip(name, { solo: !strip(name).solo });
+// Solo is a shortcut over mute, not a state of its own (Xander, 2026-12-17): it mutes every other speaker
+// and unmutes this one, so the M buttons show what plays. Pressed again it puts back the mutes it replaced
+// (all unmuted after a reload). It also clears the engine's own `solo` flag, which the page no longer sets.
+let preSolo = null; // each speaker's mute before the first solo
+export const isSolo = (name) => {
+  const outs = enabledOutputs();
+  return outs.length > 1 && !strip(name).mute && outs.every(([n]) => n === name || strip(n).mute);
+};
+export function toggleSolo(name) {
+  const outs = enabledOutputs().map(([n]) => n);
+  const strips = {};
+  if (isSolo(name)) {
+    for (const n of outs) strips[n] = { mute: preSolo ? !!preSolo[n] : false, solo: false };
+    preSolo = null;
+  } else {
+    if (!outs.some(isSolo)) preSolo = Object.fromEntries(outs.map((n) => [n, strip(n).mute]));
+    for (const n of outs) strips[n] = { mute: n !== name, solo: false };
+  }
+  send({ scene: { strips } });
+}
 export const setSpace = (name, v, soon = true) => setStrip(name, { reverb: Math.round(Math.max(0, Math.min(1, v)) * 100) / 100 }, soon);
 
 // The DJ filter (the APC's shift + fader): one bipolar macro, left closes a low-pass (20 kHz → 150 Hz), right opens a
