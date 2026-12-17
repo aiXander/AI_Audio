@@ -1,7 +1,7 @@
 // Step 3, Perform: the instrument. A deck (load, transport on a waveform with the beat grid, tempo
 // with tap, loop, master), the source tray, the room map (room.js: place a source and it pans by
 // distance; spin turns the placed sources on the beat), and one performance strip per speaker:
-// three beat-synced FX pads (Trem, Gate, Sweep), the DJ filter knob, Space (reverb), fader with
+// three beat-synced FX pads (Trem, Gate, Sweep), the band-pass filter, Space (reverb), fader with
 // meter, mute, solo. A/B morph crossfades every level, filter, reverb and placed position.
 //
 // The structure is rebuilt only when it changes (speakers, sources, routing, status); values are
@@ -13,7 +13,7 @@ import { icon } from "/sa3/ui/icons.js";
 import { S, h, patch, patchSoon, cmd, enabledOutputs, otele, strip, routes, groups, statusClass, fmtTime, fmtDb, ago, toast, loadDevices } from "./store.js";
 import * as A from "./actions.js";
 import { room, colorOf } from "./room.js";
-import { knob } from "./widgets.js";
+import { knob, band } from "./widgets.js";
 
 let root = null, sceneName = "", built = "", live = null, loop = 0;
 const map = room();
@@ -101,8 +101,6 @@ function dropZone(card, out) {
 }
 
 // ---- performance strip ----
-const fmtHz = (f) => (f >= 1000 ? (f / 1000).toFixed(f >= 10000 ? 0 : 1) + "k" : Math.round(f) + "");
-const fmtFilter = (v) => { const p = A.filterPatch(v); return p.lp_hz ? `LP ${fmtHz(p.lp_hz)}` : p.hp_hz ? `HP ${fmtHz(p.hp_hz)}` : "flat"; };
 
 function stripCard(name, o) {
   const st = strip(name);
@@ -128,8 +126,8 @@ function stripCard(name, o) {
     oncontextmenu: (e) => { e.preventDefault(); fxDialog(name); },
   }, f.label)));
 
-  const filt = knob({ label: "Filter", value: A.filterValue(st), min: -1, max: 1, reset: 0, bipolar: true, format: fmtFilter,
-    title: "DJ filter: left closes a low-pass, right opens a high-pass. Double-click: flat.", onInput: (v) => A.setFilter(name, v) });
+  const filt = band({ hp: st.hp_hz, lp: st.lp_hz, onInput: (hp, lp) => A.setBand(name, hp, lp),
+    title: "Band-pass: drag an edge to move it (all the way out = off); drag inside to slide the band (sideways) or narrow it (up/down); wheel narrows. ⇧ fine, double-click flat." });
   const space = knob({ label: "Space", value: st.reverb, reset: 0, format: (v) => (v < 0.005 ? "dry" : Math.round(v * 100) + "%"),
     title: "Reverb: how much of this speaker is room. Double-click: dry.", onInput: (v) => A.setSpace(name, v) });
   const dbv = h("span.db", {}, fmtDb(st.gain_db));
@@ -192,7 +190,7 @@ function filterDialog(name) {
   modal({ title: `${name}: exact filters`, body: h("div.fxdlg", {},
     h("div.frow", {}, h("span.flabel", {}, "high-pass"), num("hp_hz", "off"), h("span.hint", {}, "Hz")),
     h("div.frow", {}, h("span.flabel", {}, "low-pass"), num("lp_hz", "off"), h("span.hint", {}, "Hz")),
-    h("p.hint", {}, "Both at once make a band-pass. The Filter knob shows flat while both are set; turning it replaces them.")) });
+    h("p.hint", {}, "Both at once make a band-pass, as on the strip's Filter.")) });
 }
 
 // ---- transport ----
@@ -356,8 +354,8 @@ function matrix() {
 function roomFoot() {
   const spin = S.doc.scene.spin || 0;
   const hasPlaced = placedSet().size > 0;
-  const spinSeg = h("div.ui-seg.spin", { title: "turn the sources around you, one turn per this many beats (R toggles)" + (hasPlaced ? "" : ". Sources not yet in the room are placed on the speaker they play from first.") },
-    ...A.SPINS.map((b) => h("button" + (Math.abs(spin) === b ? ".on" : ""), { onclick: () => A.setSpin(b) }, b ? String(b) : "still")));
+  const spinSeg = h("div.ui-seg.spin", { title: "turn the sources around you: turns per 32 bars, beat-locked (R toggles)" + (hasPlaced ? "" : ". Sources not yet in the room are placed on the speaker they play from first.") },
+    ...A.SPINS.map(([b, label]) => h("button" + (Math.abs(spin) === b ? ".on" : ""), { onclick: () => A.setSpin(b) }, label)));
   const dir = h("button.ui-btn.small", { title: "direction", disabled: !spin, onclick: A.reverseSpin, "aria-label": "reverse the spin" }, spin < 0 ? "↺" : "↻");
   const sn = S.doc.scene.snapshots || {};
   let morph;
@@ -394,7 +392,7 @@ function draw(force = false) {
   const key = structureKey();
   if (!force && key === built) return values();
   if (document.activeElement?.matches?.("input[type=range]:active") && root.contains(document.activeElement)) return values();
-  if (dragging || root.querySelector(".knob.drag")) return values();
+  if (dragging || root.querySelector(".knob.drag, .band.drag")) return values();
   built = key;
   live = { strips: {} };
   const t = S.tele, sc = S.doc.scene;
@@ -469,7 +467,7 @@ function values() {
   if (!live) return;
   for (const [n, s] of Object.entries(live.strips)) {
     const st = strip(n);
-    s.filt.set(A.filterValue(st));
+    s.filt.set(st.hp_hz, st.lp_hz);
     s.space.set(st.reverb);
     if (document.activeElement !== s.fader) { s.fader.value = Math.max(-60, st.gain_db); s.dbv.textContent = fmtDb(st.gain_db); }
   }

@@ -6,7 +6,7 @@
 //     row 1 (top)     Tremolo on/off        row 4   Space throw (hold: reverb full)
 //     row 2           Gate on/off           row 5   Mute
 //     row 3           Sweep on/off          row 6   Solo
-//   right column      Spin: still, 32, 16, 8, 4 beats per turn, reverse · Morph: jump to A, to B
+//   right column      Spin: still, ½, 1, 2, 4 turns per 32 bars, reverse · Morph: jump to A, to B
 //   bottom buttons    1 play/pause · 2 tap tempo · 3 loop · 8 panic
 //   faders 1–8        speaker level (picks up when it crosses the current value: no jumps)
 //   shift + fader     that speaker's DJ filter (middle = flat)
@@ -27,7 +27,7 @@ const MODELS = {
 const COLOR = { tremolo: 67, gate: 96, sweep: 78, throw: 3, mute: 72, solo: 87, spin: 41, morph: 95 };
 const MK1 = { tremolo: 1, gate: 5, sweep: 1, throw: 5, mute: 3, solo: 1, spin: 5, morph: 1 };
 const ROWS = ["tremolo", "gate", "sweep", "throw", "mute", "solo"]; // from the top
-const RIGHT = [["spin", 0], ["spin", 32], ["spin", 16], ["spin", 8], ["spin", 4], ["reverse"], ["morph", 0], ["morph", 1]];
+const RIGHT = [...A.SPINS.map(([b]) => ["spin", b]), ["reverse"], ["morph", 0], ["morph", 1]];
 const BELOW = ["play", "tap", "loop", null, null, null, null, "panic"];
 const FADERS = 48; // CC 48–56
 

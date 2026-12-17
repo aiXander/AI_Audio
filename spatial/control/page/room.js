@@ -1,13 +1,14 @@
 // The room, top down: the listener in the middle (front is up), each speaker where it stands, and
 // every placed source as a puck with a beam of light to each speaker, as bright as that speaker's
-// share of it. Drag a puck to pan it, a speaker to tell the engine where it really is, a source
+// share of it. Each speaker wears a ring in the colours of what it plays, and names the sources
+// routed to it straight from the mixer (those have no puck). Drag a puck to pan it, a speaker to tell the engine where it really is, a source
 // chip from the tray onto the room to place it. While the scene spins, the pucks turn on the beat.
 //
 // The panning law is the engine's (engine/src/pan.rs, DBAP); `shares` below repeats it for drawing
 // only: the sound is always panned by the engine.
 import { menu } from "/sa3/ui/menu.js";
 import { S, h, patch, cmd, outputs, otele, groups } from "./store.js";
-import { heardNow, beatAt, place, unplace, setSpread, toggleMute, toggleSolo } from "./actions.js";
+import { heardNow, beatAt, rotate, place, unplace, setSpread, toggleMute, toggleSolo } from "./actions.js";
 
 const COLORS = ["#a99cff", "#5ed1b5", "#ffb86b", "#7fc8ff", "#ff8fa3", "#e2d36b", "#7ee2a0", "#d29cff"];
 /** A group's colour: stable by its order in the source. */
@@ -20,7 +21,6 @@ function shares(p, spk, blur) {
   const n = Math.hypot(...g) || 1;
   return g.map((x) => x / n);
 }
-const rotate = (p, turns) => { const a = 2 * Math.PI * turns, s = Math.sin(a), c = Math.cos(a); return [p[0] * c + p[1] * s, -p[0] * s + p[1] * c]; };
 const spinTurns = () => { const s = S.doc?.scene?.spin || 0; return s && S.tele ? beatAt(heardNow()) / s : 0; };
 
 export function room() {
@@ -77,10 +77,11 @@ export function room() {
     const outs = outputs();
     const live = outs.filter(([n, o]) => o.enabled !== false && otele(n)?.status?.startsWith("ok"));
     const turns = spinTurns();
+    const feeds = feedsOf(live, turns);
     drawFloor(c);
     drawBeams(c, live, turns); // under everything
     drawListener(c);
-    for (const [n, o] of outs) drawSpeaker(c, n, o);
+    for (const [n, o] of outs) drawSpeaker(c, n, o, feeds[n] || []);
     for (const [label, ob] of placed()) drawPuck(c, label, ob, turns);
 
     const nothingPlaced = !placed().length;
@@ -102,6 +103,19 @@ export function room() {
     c.fillText("front", view.cx, 14);
     c.fillStyle = "rgba(255,255,255,0.18)"; c.textAlign = "left";
     c.fillText("1 m", view.cx + k + 4, view.cy - 4);
+  }
+
+  /** What each live speaker plays: [{label, g}] with g its linear gain there (0–1), placed
+   *  sources by their pan share at the spun position, routed ones by their route gain. */
+  function feedsOf(live, turns) {
+    const out = {};
+    const spk = live.map(([n, o]) => speakerPos(n, o));
+    for (const [label, ob] of placed()) {
+      const g = spk.length ? shares(puckPos(label, ob, turns), spk, blurOf(ob.spread ?? 0.2)) : [];
+      live.forEach(([n], i) => (out[n] ||= []).push({ label, g: g[i] }));
+    }
+    for (const r of S.tele?.routes || []) if (!r.panned) (out[r.to] ||= []).push({ label: r.from, g: Math.min(1, 10 ** (r.gain_db / 20)), routed: true });
+    return out;
   }
 
   /** A beam from each placed source to each live speaker, as wide and bright as its share. */
@@ -134,8 +148,10 @@ export function room() {
     c.restore();
   }
 
-  /** A speaker: a node whose halo breathes with its level, its name, and a tag when it is not simply on. */
-  function drawSpeaker(c, n, o) {
+  /** A speaker: a node whose halo breathes with its level, a ring in the colours of the sources
+   *  it plays (brighter = louder here), its name, the routed sources by name (they have no puck),
+   *  and a tag when it is not simply on. */
+  function drawSpeaker(c, n, o, feeds) {
     const t = otele(n);
     const [x, y] = toScreen(speakerPos(n, o));
     const on = o.enabled !== false, ok = on && t?.status?.startsWith("ok");
@@ -150,12 +166,28 @@ export function room() {
     c.fillStyle = ok ? "#1d1d27" : "#111117"; c.fill();
     c.lineWidth = 1.5; c.setLineDash(ok ? [] : [3, 3]);
     c.strokeStyle = !on ? "#5d5d6c" : ok ? "#c4bbff" : "#ff6b81"; c.stroke(); c.setLineDash([]);
-    c.fillStyle = ok ? "#c4bbff" : "#5d5d6c"; c.beginPath(); c.arc(x, y, 3.5 + 2.5 * lv, 0, 2 * Math.PI); c.fill();
+    const heard = feeds.filter((f) => f.g > 0.1); // above -20 dB
+    const single = heard.length === 1 ? colorOf(heard[0].label) : null;
+    c.fillStyle = !ok ? "#5d5d6c" : single || "#c4bbff"; c.beginPath(); c.arc(x, y, 3.5 + 2.5 * lv, 0, 2 * Math.PI); c.fill();
+    if (ok && heard.length) {
+      const seg = (2 * Math.PI) / heard.length, gap = heard.length > 1 ? 0.22 : 0;
+      heard.forEach((f, i) => {
+        const a0 = -Math.PI / 2 + i * seg + gap / 2;
+        c.strokeStyle = hexA(colorOf(f.label), 0.3 + 0.7 * f.g); c.lineWidth = 2 + 2.5 * f.g; c.lineCap = "round";
+        c.beginPath(); c.arc(x, y, 18, a0, a0 + seg - gap); c.stroke();
+      });
+    }
     const st = S.doc.scene.strips?.[n];
     c.textAlign = "center"; c.font = "600 12px Inter, sans-serif"; c.fillStyle = on ? "#e8e8f0" : "#5d5d6c";
-    c.fillText(n, x, y + 27);
-    const tag = !on ? "off" : !ok ? (t?.status || "…").split(" ")[0] : st?.mute ? "muted" : st?.solo ? "solo" : "";
-    if (tag) { c.font = "500 10.5px Inter, sans-serif"; c.fillStyle = tag === "solo" ? "#7ee2a0" : tag === "muted" ? "#ffb86b" : "#ff6b81"; c.fillText(tag, x, y + 40); }
+    c.fillText(n, x, y + 34);
+    let ty = y + 48;
+    const tag = !on ? "off" : !ok ? (t?.status || "…").split(" ")[0] : st?.mute ? "muted" : st?.solo ? "solo" : !heard.length ? "silent" : "";
+    c.font = "500 10.5px Inter, sans-serif";
+    if (tag) { c.fillStyle = tag === "solo" ? "#7ee2a0" : tag === "muted" ? "#ffb86b" : tag === "silent" ? "#5d5d6c" : "#ff6b81"; c.fillText(tag, x, ty); ty += 13; }
+    if (ok) for (const f of feeds.filter((f) => f.routed)) {
+      c.fillStyle = hexA(colorOf(f.label), 0.95);
+      c.fillText(f.label.length > 22 ? f.label.slice(0, 21) + "…" : f.label, x, ty); ty += 13;
+    }
   }
 
   /** A placed source: puck, spread ring, label. */

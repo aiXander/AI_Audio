@@ -48,7 +48,7 @@ export const toggleMute = (name) => setStrip(name, { mute: !strip(name).mute });
 export const toggleSolo = (name) => setStrip(name, { solo: !strip(name).solo });
 export const setSpace = (name, v, soon = true) => setStrip(name, { reverb: Math.round(Math.max(0, Math.min(1, v)) * 100) / 100 }, soon);
 
-// The DJ filter: one bipolar knob, left closes a low-pass (20 kHz → 150 Hz), right opens a
+// The DJ filter (the APC's shift + fader): one bipolar macro, left closes a low-pass (20 kHz → 150 Hz), right opens a
 // high-pass (20 Hz → 4 kHz), both log; the middle is flat.
 const LP = [20000, 150], HP = [20, 4000];
 const logLerp = ([a, b], v) => a * Math.pow(b / a, v);
@@ -58,11 +58,13 @@ export function filterValue(st) {
   if (st.hp_hz && !st.lp_hz) return Math.max(0, Math.min(1, logPos(HP, st.hp_hz)));
   return 0; // flat, or both set by hand in the strip's settings
 }
-export function filterPatch(v) {
+function filterPatch(v) {
   if (Math.abs(v) < 0.02) return { hp_hz: null, lp_hz: null };
   return v < 0 ? { lp_hz: Math.round(logLerp(LP, -v)), hp_hz: null } : { hp_hz: Math.round(logLerp(HP, v)), lp_hz: null };
 }
 export const setFilter = (name, v, soon = true) => setStrip(name, filterPatch(Math.max(-1, Math.min(1, v))), soon);
+/** The strip's band-pass, both edges in one patch (null = that edge off). */
+export const setBand = (name, hp_hz, lp_hz, soon = true) => setStrip(name, { hp_hz, lp_hz }, soon);
 
 // ---- beat-synced effects (engine: strips.<name>.fx) ----
 export const FX = [
@@ -104,27 +106,40 @@ export function fxLight(name, kind, beat) {
 }
 
 // ---- the room ----
-export const SPINS = [0, 32, 16, 8, 4];
-/** Beats per turn; the sign keeps the direction. Spin turns placed sources only, so with none
- *  placed it first places every routed source where it already plays: on its speaker (between
- *  its speakers if it feeds several). The sound doesn't change until the room starts turning;
- *  a source that feeds no speaker stays silent and unplaced. */
-export function setSpin(beats) {
-  const dir = Math.sign(S.doc.scene.spin || 1) || 1;
-  const p = { scene: { spin: beats ? dir * beats : 0 } };
-  if (beats && !Object.keys(S.doc.scene.objects || {}).length) {
+/** Spin speeds as [beats per turn, label]: ½ to 4 turns per 32 bars (128 beats, about a
+ *  minute at 128 bpm). Slow on purpose: a source drifting round the room, not a whirl. */
+export const SPINS = [[0, "still"], [256, "½"], [128, "1"], [64, "2"], [32, "4"]];
+/** Turn a room position by `turns` (clockwise, seen from above). */
+export const rotate = (p, turns) => { const a = 2 * Math.PI * turns, s = Math.sin(a), c = Math.cos(a); return [p[0] * c + p[1] * s, -p[0] * s + p[1] * c]; };
+/** Where the spin has turned the room by now, for a spin of `spin` beats per turn. */
+const turnsAt = (spin) => (spin && S.tele ? beatNow() / spin : 0);
+/** Set the spin (beats per turn, sign = direction, 0 = still). The engine turns each placed source
+ *  by beat / spin, so a new speed would jump every source to another angle: the stored positions
+ *  are re-based so each source carries on from where it is heard now. With nothing placed, it
+ *  first places every routed source where it already plays: on its speaker (between its speakers
+ *  if it feeds several), so the sound doesn't change until the room starts turning; a source
+ *  that feeds no speaker stays silent and unplaced. */
+function spinTo(spin) {
+  const was = S.doc.scene.spin || 0;
+  if (spin === was) return;
+  const p = { scene: { spin } };
+  const back = turnsAt(was) - turnsAt(spin);
+  const objects = {};
+  for (const [label, ob] of Object.entries(S.doc.scene.objects || {})) objects[label] = { pos: rotate(ob.pos, back).map(r2) };
+  if (spin && !Object.keys(objects).length) {
     const at = (n) => S.doc.rig.outputs[n]?.pos || S.tele?.outputs?.[n]?.pos;
-    const objects = {};
     for (const g of groups()) {
       const ps = routes().filter((r) => r.from === g.label).map((r) => at(r.to)).filter(Boolean);
-      if (ps.length) objects[g.label] = { pos: [0, 1].map((i) => r2(ps.reduce((a, q) => a + q[i], 0) / ps.length)), spread: 0.2 };
+      if (ps.length) objects[g.label] = { pos: rotate([0, 1].map((i) => ps.reduce((a, q) => a + q[i], 0) / ps.length), back).map(r2), spread: 0.2 };
     }
-    if (Object.keys(objects).length) Object.assign(p.scene, { objects, routes: (S.doc.scene.routes || []).filter((r) => !objects[r.from]) });
+    if (Object.keys(objects).length) p.scene.routes = (S.doc.scene.routes || []).filter((r) => !objects[r.from]);
   }
+  if (Object.keys(objects).length) p.scene.objects = objects;
   patch(p);
 }
-export const reverseSpin = () => patch({ scene: { spin: -(S.doc.scene.spin || 0) } });
-let lastSpin = 16;
+export const setSpin = (beats) => spinTo(beats ? (Math.sign(S.doc.scene.spin || 1) || 1) * beats : 0);
+export const reverseSpin = () => spinTo(-(S.doc.scene.spin || 0));
+let lastSpin = 128;
 export function toggleSpin() {
   const s = S.doc.scene.spin || 0;
   if (s) lastSpin = Math.abs(s);
