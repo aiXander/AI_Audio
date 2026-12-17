@@ -73,7 +73,7 @@ A local Rust tool that plays one scene over several speakers, each on its own de
 
 ## Runbook
 
-- **An output reads `missing`**: the device name doesn't match exactly. Compare with `GET /api/devices`, connect the speaker in macOS, then `POST /api/cmd/rescan`.
+- **An output reads `missing`**: either the speaker connected after the stream was tried (press Rescan), or the output names another device, e.g. the SoundLink still bound to `External Headphones` from an aux session: ⋯ → Move to the Bluetooth device. Compare names with `GET /api/devices`.
 - **`lost (rescan to reopen)`**: the device disconnected (Bluetooth dropout). Rescan reopens it with a new epoch, and its calibration turns stale.
 - **Slips counting up**: the stream's position drifted more than 2 ms from the master clock and was re-synced. Check `clock_ppm`: Bluetooth on the Mac's clock should read ≈ 0.
 - **Underruns**: a callback arrived more than 1.5× its buffer late (cpal reports no xruns on CoreAudio, so the engine infers them from timestamps).

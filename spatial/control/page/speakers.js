@@ -1,10 +1,11 @@
-// Step 1, Speakers: the rig's outputs (rename, identify, on/off, channels, remove) beside the
+// Step 1, Speakers: the rig's outputs (rename, identify, on/off, channels, move to another device, remove) beside the
 // Mac's output devices (Add), the microphone, and the sample rate tucked under Advanced.
 import { menu } from "/sa3/ui/menu.js";
 import { S, h, patch, put, cmd, outputs, otele, statusClass, loadDevices, toast } from "./store.js";
 
 const chName = (chs, total) => chs.length === 2 && total <= 2 ? "L+R" : chs.length === 1 && total === 2 ? (chs[0] === 0 ? "L" : "R") : "ch " + chs.map((c) => c + 1).join("+");
-const devOf = (name) => S.devices.find((d) => d.name === name);
+// A Bluetooth speaker with a mic lists twice under one name (its 16 kHz call input too): take the output.
+const devOf = (name) => S.devices.find((d) => d.name === name && d.output_channels > 0);
 
 let root = null, sig = "";
 
@@ -91,6 +92,12 @@ function outputMenu(name, o, ev) {
       items.push({ label, hint: JSON.stringify(o.channels) === JSON.stringify(chs) ? "✓" : "", disabled: chs.some((c) => others.includes(c)), fn: () => patch({ rig: { outputs: { [name]: { channels: chs } } } }) });
     items.push("-");
   }
+  // Move: rebind this speaker (its place, trims and routes) to another device, e.g. aux → Bluetooth.
+  const chs = o.channels || [0, 1];
+  for (const d of S.devices.filter((d) => d.output_channels > 0 && d.name !== o.device))
+    items.push({ label: `Move to ${d.name}`, disabled: chs.some((c) => c >= d.output_channels || used(d.name).includes(c)),
+      fn: () => patch({ rig: { outputs: { [name]: { device: d.name, kind: d.kind } } } }) });
+  items.push("-");
   items.push({ label: "Remove", danger: true, fn: () => remove(name) });
   menu(ev.clientX, ev.clientY, items);
 }
@@ -102,7 +109,7 @@ function speakerRow(name, o) {
   const nameIn = h("input.name", { value: name, title: "the speaker's name (also how scenes route to it)", spellcheck: false,
     onkeydown: (e) => { if (e.key === "Enter") e.target.blur(); if (e.key === "Escape") { e.target.value = name; e.target.blur(); } },
     onchange: (e) => rename(name, e.target.value) });
-  const st = !o.enabled ? "off" : t?.status || "…";
+  const st = o.enabled === false ? "off" : t?.status || "…";
   return h("div.row" + (o.enabled === false ? ".off" : ""), {},
     h("span.dot." + (statusClass(t) || "x"), { title: st, "data-dot": name }),
     nameIn,
