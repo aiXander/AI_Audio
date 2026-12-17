@@ -99,7 +99,7 @@ pub struct OutputTelemetry {
     /// "ok", "missing", "lost", "disabled" or an error.
     pub status: String,
     pub kind: Option<String>,
-    /// Peak since the last report, dBFS (keep-alive alone reads ≈ −72).
+    /// Peak since the last report, dBFS (keep-alive alone reads ≈ −60).
     pub peak_db: Option<f64>,
     pub underruns: u64,
     pub slips: u64,

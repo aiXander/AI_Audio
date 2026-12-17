@@ -10,7 +10,7 @@
 //! (placed groups panned, turning with the spin) → high-pass, low-pass →
 //! sweep → tremolo × gate → reverb → strip gain and mute → delay line `D`
 //! → identify burst → correction and master gain (`panic` zeroes it) →
-//! −1 dBFS limiter → −72 dBFS keep-alive → device channels.
+//! −1 dBFS limiter → keep-alive (a 10 Hz tone at −60 dBFS) → device channels.
 //!
 //! Everything before the delay reads the beat position of the source frame
 //! it is rendering, so the effects and the spin land on the beat at the
@@ -37,7 +37,12 @@ pub const LIVE_BLOCK: usize = 256;
 pub const MAX_ROUTES: usize = 16;
 const SLIP_MS: f64 = 2.0;
 const XFADE_MS: f64 = 10.0;
-const KEEP_ALIVE: f32 = 2.5e-4; // −72 dBFS
+/// Every output always carries this, so a Bluetooth speaker never sees digital silence (it
+/// could gate its amplifier). A tone below hearing and below every speaker's own high-pass,
+/// not noise: −72 dBFS white noise was a clearly audible hiss on a muted or paused speaker
+/// turned up. SBC keeps it (no hearing model); the meters read −60 dB as empty.
+const KEEP_ALIVE: f32 = 1e-3; // −60 dBFS
+const KEEP_ALIVE_HZ: f64 = 10.0;
 const IDENTIFY_LEVEL: f32 = 0.125; // −18 dBFS
 
 /// The transport as the callbacks see it. Heard position at host time `t`
@@ -252,6 +257,8 @@ struct Slot {
     identify: u64,
     identify_left: usize,
     rng: Rng,
+    /// Keep-alive tone's phase, in cycles.
+    ka_phase: f64,
     /// Smoothed gate level and its per-sample coefficient (4 ms).
     gate: f32,
     gate_k: f32,
@@ -278,6 +285,7 @@ impl Slot {
             identify: 0,
             identify_left: 0,
             rng: Rng::new(seed),
+            ka_phase: 0.0,
             gate: 1.0,
             gate_k: (1.0 - (-1.0 / (0.004 * sr)).exp()) as f32,
             svf: [[0.0; 2]; 2],
@@ -581,8 +589,10 @@ impl Callback {
             }
             let m = y[0].abs().max(y[1].abs()) * post;
             let g = slot.lim.gain(m) * post;
+            slot.ka_phase = (slot.ka_phase + KEEP_ALIVE_HZ / sr).fract();
+            let ka = (std::f64::consts::TAU * slot.ka_phase).sin() as f32 * KEEP_ALIVE;
             for (c, yc) in y.iter().take(nch).enumerate() {
-                let s = yc * g + slot.rng.white() * KEEP_ALIVE;
+                let s = yc * g + ka;
                 peak = peak.max(s.abs());
                 data[(off + i) * self.dev_channels + sp.dev_ch[c]] = s;
             }

@@ -110,7 +110,7 @@ A file's groups come from a manifest beside it, `<stem>.spatial.json` (`{"groups
 - Every reopen raises that output's `stream_epoch`. A calibration whose epoch is older is shown as stale: play still works, the page asks for a verify.
 - The engine opens every device at `rig.sample_rate` and blocks of 2048 frames. Sources are decoded and resampled to that rate at load through an `ffmpeg` pipe (`-f f32le -ar <rate>`), one path for every format. mp3's encoder padding makes it a poor sync source: prefer FLAC.
 - Device kind comes from CoreAudio's transport type (`kAudioDevicePropertyTransportType`), which `cpal` does not expose; `system_profiler` is the fallback.
-- Idle outputs carry noise at −72 dBFS, so a Bluetooth speaker never gates its amplifier or lets its buffer run dry.
+- Idle outputs carry a 10 Hz tone at −60 dBFS (inaudible; −72 dBFS noise hissed), so a Bluetooth speaker never gates its amplifier or lets its buffer run dry.
 - **The engine opens input only on `rig.mic`, and refuses a Bluetooth device as mic.** Opening a speaker's own microphone drops it to the phone-call profile.
 - Gain changes ramp across one block. `panic` mutes every output within one block.
 - **Trap to check on the first build:** `rescan` re-enumerates through `cpal`, which should query CoreAudio fresh each time *(inferred)*. If a speaker connected after start doesn't appear, rescan must recreate the `cpal` host.
