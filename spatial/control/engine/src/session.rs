@@ -42,8 +42,9 @@ pub struct Rig {
     /// outputs in this order).
     pub outputs: IndexMap<String, Output>,
     /// Frames per output callback asked of every device; `None` = 2048 for
-    /// files (absorbs jitter, costs nothing: files play ahead) and 128 with
-    /// a live input (each frame of buffer is latency there).
+    /// files (absorbs jitter, costs nothing: files play ahead) and 256 with
+    /// a live input (each frame of buffer is latency there; 128 for a wired
+    /// DJ rig).
     pub buffer_frames: Option<u32>,
 }
 

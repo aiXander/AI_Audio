@@ -28,9 +28,11 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 /// costs 150–350 ms and files play ahead, so a big block is free and absorbs
 /// jitter); also the most one render pass handles.
 pub const BLOCK: usize = 2048;
-/// The same with a live input: every frame of output buffer is latency
-/// (BlackHole round trip measured 12.2 ms at 256, 7.8 at 128, 6.2 at 64).
-pub const LIVE_BLOCK: usize = 128;
+/// The same with a live input, where every frame of output buffer is
+/// latency (BlackHole round trip measured 12.2 ms at 256, 7.8 at 128, 6.2 at
+/// 64). 256 keeps twice the deadline slack of 128 for a busy Mac; the 4 ms
+/// it costs is under the ±5 ms sync bar. A wired DJ rig can ask for 128.
+pub const LIVE_BLOCK: usize = 256;
 /// Routes one output can sum.
 pub const MAX_ROUTES: usize = 16;
 const SLIP_MS: f64 = 2.0;
