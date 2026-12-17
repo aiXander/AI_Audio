@@ -102,7 +102,8 @@ function trimRow(name, o) {
     lock,
     h("span.meter-h", { title: "output level" }, h("b", { "data-meter": name })),
     gapCell(name),
-    h("div.trim", { "data-trim": name }, step(-10), step(-1), val, step(1), step(10)),
+    h("div.trim", { "data-trim": name }, step(-10), step(-1), val, step(1), step(10),
+      h("button.ui-btn.small", { disabled: !trimOf(o), title: "reset this speaker's trim to 0 ms", onclick: () => setTrim(name, 0) }, "↺ 0")),
   );
 }
 
