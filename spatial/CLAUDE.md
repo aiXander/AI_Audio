@@ -33,7 +33,7 @@ The specs in `docs/TODO/` are **numbered in build order, and each one gates the 
 
 - **A sudden echo or flam between speakers** → a Bluetooth dropout made one speaker rebuffer and its latency changed. Re-measure before suspecting the code.
 - **A speaker sounds like a phone call** → macOS switched it to the hands-free profile because something opened its microphone. Record only from the MacBook's built-in mic.
-- **Stutter on all three** → the 2.4 GHz radio is saturated. Check the Mac's Wi-Fi is on 5 GHz and the speakers are close.
+- **Short drops, worst on the SoundLink and Boom 3, while telemetry shows 0 underruns** → Wi-Fi on 2.4 GHz is taking Bluetooth's airtime (confirmed 2026-12-17). Join the 5 GHz network, or perform with Wi-Fi off; keep the speakers close.
 
 ## Repo layout
 
