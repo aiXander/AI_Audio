@@ -134,7 +134,7 @@ impl Default for Scene {
             routes: vec![],
             strips: IndexMap::new(),
             // Low for safety; run near 0 dB with the speakers turned down.
-            master_db: -18.0,
+            master_db: -6.0,
             objects: IndexMap::new(),
             spin: 0.0,
             tempo: None,
@@ -620,7 +620,7 @@ mod tests {
         assert_eq!(doc["page"]["tab"], json!(2));
         let s = Session::from_value(&doc).unwrap();
         assert_eq!(s.rig.outputs["A"].device, "BlackHole 2ch");
-        assert_eq!(s.scene.master_db, -18.0);
+        assert_eq!(s.scene.master_db, -6.0);
         // A patch that breaks validation is caught by the parser.
         let mut bad = doc.clone();
         merge_patch(

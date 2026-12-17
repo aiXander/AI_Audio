@@ -58,8 +58,10 @@ const LIVE_DETECT_S: f64 = 12.0;
 
 #[derive(Debug, Clone)]
 pub enum Command {
-    /// Mute every output within one block (post-delay), until the next play.
+    /// Mute every output within one block (post-delay), until the next
+    /// play, click, identify, measurement or `Unpanic`.
     Panic,
+    Unpanic,
     /// Re-enumerate devices; reopen missing or lost streams.
     Rescan,
     /// A one-second noise burst on this output only.
@@ -440,6 +442,11 @@ impl State {
                 self.push_plans();
                 Ok(json!({"panic": true}))
             }
+            Command::Unpanic => {
+                self.panic = false;
+                self.push_plans();
+                Ok(json!({"panic": false}))
+            }
             Command::Rescan => {
                 let list = devices::list();
                 self.kinds = list
@@ -475,6 +482,7 @@ impl State {
                     return Err(format!("output {name:?} has no running stream"));
                 }
                 *self.identify.entry(name).or_default() += 1;
+                self.panic = false; // asking for a sound means hearing it
                 self.push_plans();
                 Ok(json!({"identify": true}))
             }
@@ -488,10 +496,14 @@ impl State {
                     return Err("a measurement is running".into());
                 }
                 self.start_click(bpm)?;
+                self.panic = false;
                 self.push_plans();
                 Ok(json!({"click": bpm}))
             }
-            Command::Measure(spec) => self.start_measure(spec),
+            Command::Measure(spec) => {
+                self.panic = false;
+                self.start_measure(spec)
+            }
             Command::Overview(n) => Ok(self
                 .sources
                 .iter()

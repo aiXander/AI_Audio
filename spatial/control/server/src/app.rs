@@ -33,6 +33,7 @@ pub struct App {
     /// merge-patch difference from it (`latest_telemetry` gives the whole).
     last_tele: Mutex<Value>,
     pub paths: Paths,
+    pub bt: crate::bt::Bluetooth,
 }
 
 /// An error with its HTTP status.
@@ -53,6 +54,7 @@ impl App {
             telemetry: Mutex::new(Default::default()),
             last_tele: Mutex::new(json!({})),
             paths,
+            bt: Default::default(),
         }
     }
 
@@ -244,7 +246,31 @@ impl App {
                     by,
                 )
             }
+            "unpanic" => self.engine.command(Command::Unpanic).map_err(|e| (500, e)),
             "rescan" => self.engine.command(Command::Rescan).map_err(|e| (500, e)),
+            // Connect a paired Bluetooth speaker, wait for macOS to list its
+            // audio device, then open any stream waiting for it.
+            "bt_connect" => {
+                let addr = s("address").ok_or_else(|| bad("bt_connect needs address"))?;
+                self.bt.connect(addr).map_err(|e| (502, e))?;
+                if let Some(name) = s("name") {
+                    crate::bt::wait_listed(name);
+                }
+                self.engine.command(Command::Rescan).map_err(|e| (500, e))?;
+                Ok(json!({"connected": addr}))
+            }
+            // A device's own macOS output volume (a Bluetooth speaker's hardware volume), 0–1.
+            "volume" => {
+                let dev = s("device").ok_or_else(|| bad("volume needs device"))?;
+                let v = args
+                    .get("value")
+                    .and_then(Value::as_f64)
+                    .ok_or_else(|| bad("volume needs value 0–1"))?;
+                if !spatial_engine::devices::set_volume(dev, v as f32) {
+                    return Err(bad(format!("{dev:?} has no settable volume")));
+                }
+                Ok(json!({"volume": v}))
+            }
             "identify" => {
                 let o = s("output").ok_or_else(|| bad("identify needs output"))?;
                 self.engine

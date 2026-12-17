@@ -26,6 +26,10 @@
   .conn.up { background: var(--ok); box-shadow: 0 0 6px rgba(126, 226, 160, .6); }
   .ui-btn.panic { border-color: rgba(255, 107, 129, .45); color: #ffb3bf; font-weight: 600; }
   .ui-btn.panic:hover { background: rgba(255, 107, 129, .16); }
+  .ui-btn.panic.on { background: rgba(255, 107, 129, .22); color: #fff; }
+  .hmaster { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted, #9aa); }
+  .hmaster input { width: 90px; }
+  .hmaster #hmaster-v { width: 52px; font-variant-numeric: tabular-nums; }
 
   main { max-width: 1240px; margin: 0 auto; padding: 22px 20px 60px; }
   .view { display: flex; flex-direction: column; gap: 16px; }
@@ -215,6 +219,8 @@
   <nav class="steps"></nav>
   <div class="right">
     <span class="mini" id="mini"></span>
+    <button class="ui-btn small panic on" id="unmute" hidden title="Panic silenced every speaker: sound again (Play, the click and Identify also do this)">Muted · unmute</button>
+    <label class="hmaster" title="master level: every speaker, after its own volume"><span>master</span><input type="range" id="hmaster" min="-60" max="6" step="0.5" aria-label="master level"><span id="hmaster-v"></span></label>
     <button class="ui-btn small" id="midi" hidden>MIDI</button>
     <span class="conn" id="conn" title="connection to spatial-control"></span>
     <button class="ui-btn panic" id="panic" title="silence every speaker now (Esc)">Panic</button>

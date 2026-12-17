@@ -15,6 +15,9 @@ pub struct DeviceInfo {
     pub output_channels: u16,
     pub input_channels: u16,
     pub default_sample_rate: Option<u32>,
+    /// The device's own output volume in macOS, 0–1 (a Bluetooth speaker's
+    /// is its hardware volume); `None` when it has none.
+    pub volume: Option<f32>,
 }
 
 /// The name, else the id; never cpal's `Display`, which panics on a device
@@ -55,12 +58,14 @@ pub fn list() -> Vec<DeviceInfo> {
             .or_else(|_| d.default_input_config())
             .ok()
             .map(|c| c.sample_rate());
+        let volume = (output_channels > 0).then(|| volume(&name)).flatten();
         DeviceInfo {
             name,
             kind,
             output_channels,
             input_channels,
             default_sample_rate,
+            volume,
         }
     })
     .collect()
@@ -94,6 +99,39 @@ pub fn muted(_name: &str) -> bool {
     false
 }
 
+/// The output volume macOS keeps for this device, 0–1.
+#[cfg(target_os = "macos")]
+pub fn volume(name: &str) -> Option<f32> {
+    coreaudio::volume(name)
+}
+
+/// Set it (every channel alike); false when the device has no settable volume.
+#[cfg(target_os = "macos")]
+pub fn set_volume(name: &str, v: f32) -> bool {
+    coreaudio::set_volume(name, v.clamp(0.0, 1.0))
+}
+
+/// Whether CoreAudio lists a device with this name now (cheap: no stream probing).
+#[cfg(target_os = "macos")]
+pub fn present(name: &str) -> bool {
+    coreaudio::devices().iter().any(|(n, _)| n == name)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn volume(_name: &str) -> Option<f32> {
+    None
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn set_volume(_name: &str, _v: f32) -> bool {
+    false
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn present(name: &str) -> bool {
+    list().iter().any(|d| d.name == name)
+}
+
 /// (device name, kind) for every CoreAudio device.
 #[cfg(target_os = "macos")]
 fn transport_kinds() -> Vec<(String, &'static str)> {
@@ -110,7 +148,7 @@ fn transport_kinds() -> Vec<(String, &'static str)> {
 
 #[cfg(target_os = "macos")]
 mod coreaudio {
-    //! Read-only property queries; the framework is linked by cpal already.
+    //! Property queries, plus the volume setter; the framework is linked by cpal already.
     use std::ffi::c_void;
 
     #[repr(C)]
@@ -137,6 +175,15 @@ mod coreaudio {
             size: *mut u32,
             out: *mut c_void,
         ) -> i32;
+        fn AudioObjectSetPropertyData(
+            id: u32,
+            addr: *const Address,
+            qs: u32,
+            q: *const c_void,
+            size: u32,
+            data: *const c_void,
+        ) -> i32;
+        fn AudioObjectIsPropertySettable(id: u32, addr: *const Address, out: *mut u8) -> i32;
     }
 
     const fn fourcc(s: &[u8; 4]) -> u32 {
@@ -152,6 +199,72 @@ mod coreaudio {
     const MUTE: u32 = fourcc(b"mute");
     const INPUT: u32 = fourcc(b"inpt");
     const OUTPUT: u32 = fourcc(b"outp");
+    /// kAudioDevicePropertyVolumeScalar: f32 0–1, per element (0 = master,
+    /// 1/2 = left/right; Bluetooth speakers have only 1 and 2).
+    const VOLUME: u32 = fourcc(b"volm");
+
+    fn vol_addr(element: u32) -> Address {
+        Address {
+            selector: VOLUME,
+            scope: OUTPUT,
+            element,
+        }
+    }
+
+    fn read_f32(id: u32, a: &Address) -> Option<f32> {
+        let (mut v, mut n) = (0f32, 4u32);
+        // SAFETY: valid address struct; out points at an f32 and n says so.
+        let st = unsafe {
+            AudioObjectGetPropertyData(
+                id,
+                a,
+                0,
+                std::ptr::null(),
+                &mut n,
+                (&mut v as *mut f32).cast(),
+            )
+        };
+        (st == 0).then_some(v)
+    }
+
+    /// The mean volume of the first device with this name that has one (a
+    /// Bluetooth speaker's input twin shares its name and has none).
+    pub fn volume(name: &str) -> Option<f32> {
+        ids_named()
+            .into_iter()
+            .filter(|(_, n)| n == name)
+            .find_map(|(id, _)| {
+                let v: Vec<f32> = (0..3).filter_map(|e| read_f32(id, &vol_addr(e))).collect();
+                (!v.is_empty()).then(|| v.iter().sum::<f32>() / v.len() as f32)
+            })
+    }
+
+    pub fn set_volume(name: &str, v: f32) -> bool {
+        let mut any = false;
+        for (id, _) in ids_named().into_iter().filter(|(_, n)| n == name) {
+            for e in 0..3 {
+                let a = vol_addr(e);
+                let mut settable = 0u8;
+                // SAFETY: valid address struct and out pointers; size matches the f32.
+                unsafe {
+                    if AudioObjectIsPropertySettable(id, &a, &mut settable) == 0
+                        && settable != 0
+                        && AudioObjectSetPropertyData(
+                            id,
+                            &a,
+                            0,
+                            std::ptr::null(),
+                            4,
+                            (&v as *const f32).cast(),
+                        ) == 0
+                    {
+                        any = true;
+                    }
+                }
+            }
+        }
+        any
+    }
 
     fn addr(selector: u32) -> Address {
         Address {

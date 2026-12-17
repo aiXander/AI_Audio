@@ -60,6 +60,11 @@ impl MicStream {
                     let _ = ts_tx.push((t, n));
                 },
                 move |e: cpal::Error| {
+                    // An xrun drops one buffer; every callback carries its own
+                    // capture time, so the recording stays aligned. Not fatal.
+                    if e.kind() == cpal::ErrorKind::Xrun {
+                        return;
+                    }
                     if let Ok(mut m) = err2.lock() {
                         *m = Some(e.to_string());
                     }

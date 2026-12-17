@@ -135,6 +135,9 @@ impl LiveInput {
                     let _ = tx.push((info.timestamp().capture.as_nanos() as i64, k));
                 },
                 move |e: cpal::Error| {
+                    if e.kind() == cpal::ErrorKind::Xrun {
+                        return; // one dropped buffer, not a failed input
+                    }
                     if let Ok(mut m) = err2.lock() {
                         *m = Some(e.to_string());
                     }

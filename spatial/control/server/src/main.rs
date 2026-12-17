@@ -2,7 +2,7 @@
 //! Binds 127.0.0.1:7862. The page at `/` (files from `page/`, the studio's
 //! UI kit at `/sa3/ui/`, both read per request: no build step, no restart
 //! for a page edit). `GET/PATCH /api/state`, `POST /api/cmd/<name>`,
-//! `GET /api/devices`, `GET /api/files?dir=`, `GET /api/scenes`,
+//! `GET /api/devices`, `GET /api/bluetooth`, `GET /api/files?dir=`, `GET /api/scenes`,
 //! `GET /api/overview?n=`, and `/ws` (the same patches and commands in,
 //! `state` + `telemetry` out). A request whose `Host` isn't
 //! this server, and any mutating call or WebSocket from a foreign `Origin`,
@@ -10,6 +10,7 @@
 //! speakers.
 
 mod app;
+mod bt;
 
 use app::{App, Paths};
 use axum::body::Bytes;
@@ -90,6 +91,16 @@ async fn cmd_get(Path(name): Path<String>) -> Response {
 async fn devices() -> Response {
     Json(
         tokio::task::spawn_blocking(Engine::devices)
+            .await
+            .unwrap_or_default(),
+    )
+    .into_response()
+}
+
+/// Paired Bluetooth audio devices, connected or not, with any connect state.
+async fn bluetooth(State(app): State<Shared>) -> Response {
+    Json(
+        tokio::task::spawn_blocking(move || app.bt.list_json())
             .await
             .unwrap_or_default(),
     )
@@ -304,6 +315,12 @@ async fn main() {
     engine.apply(spatial_engine::Session::from_value(&doc).expect("initial document validated"));
     let (tx, _) = broadcast::channel(256);
     let app = Arc::new(App::new(doc, engine, tx, paths));
+    // Bluetooth: build the helper, then keep the rig's speakers connected.
+    let (app3, control2) = (app.clone(), control.clone());
+    std::thread::spawn(move || {
+        app3.bt.build(&control2);
+        crate::bt::watch(&app3);
+    });
     let app2 = app.clone();
     std::thread::spawn(move || {
         while let Ok(t) = tele_rx.recv() {
@@ -321,6 +338,7 @@ async fn main() {
         .route("/api/state", get(get_state).patch(patch_state))
         .route("/api/cmd/{name}", post(cmd).get(cmd_get))
         .route("/api/devices", get(devices))
+        .route("/api/bluetooth", get(bluetooth))
         .route("/api/files", get(files))
         .route("/api/telemetry", get(telemetry))
         .with_state(app)

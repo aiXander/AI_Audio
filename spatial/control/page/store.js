@@ -6,7 +6,7 @@
 // Telemetry arrives as merge-patch diffs of the previous frame (`seq` orders them; a whole frame on
 // connect). `S.teleStruct` is true when a frame changed more than the fast-moving fields (position,
 // levels, clock, a running measurement), so views rebuild only then. `S.teleAt` = when it arrived.
-export const S = { doc: null, tele: null, devices: [], up: false, teleStruct: true, teleAt: 0 };
+export const S = { doc: null, tele: null, devices: [], bt: [], up: false, teleStruct: true, teleAt: 0 };
 const FAST = new Set(["seq", "pos_heard_s", "mic", "measure"]);
 const FAST_OUT = new Set(["peak_db", "clock_ppm", "clock_residual_ms"]);
 const structural = (p) => Object.entries(p).some(([k, v]) => k === "outputs"
@@ -100,8 +100,12 @@ export function cmd(name, args = {}) {
 /** Whole values at dotted paths in one commit: [["rig.outputs", {...}], ["scene.routes", [...]]]. */
 export const put = (sets) => cmd("put", { sets });
 
+/** The Mac's audio devices, plus paired Bluetooth audio devices connected or not (S.bt). */
 export async function loadDevices() {
-  try { S.devices = await (await fetch("/api/devices", { cache: "no-store" })).json(); } catch (e) { S.devices = []; }
+  const get = async (u, dflt) => { try { return await (await fetch(u, { cache: "no-store" })).json(); } catch (e) { return dflt; } };
+  const [devs, bt] = await Promise.all([get("/api/devices", []), get("/api/bluetooth", { devices: [] })]);
+  S.devices = devs;
+  S.bt = bt.devices || [];
   return S.devices;
 }
 
