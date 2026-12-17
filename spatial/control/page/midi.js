@@ -6,7 +6,7 @@
 //     row 1 (top)     Tremolo on/off        row 4   Space throw (hold: reverb full)
 //     row 2           Gate on/off           row 5   Mute
 //     row 3           Sweep on/off          row 6   Solo
-//   right column      Spin: still, ½, 1, 2, 4 turns per 32 bars, reverse · Morph: jump to A, to B
+//   right column      Spin: still, 1, 2, 5, 10 turns per 32 bars, reverse · Morph: jump to A, to B
 //   bottom buttons    1 play/pause · 2 tap tempo · 3 loop · 8 panic
 //   faders 1–8        speaker level (picks up when it crosses the current value: no jumps)
 //   shift + fader     that speaker's DJ filter (middle = flat)
@@ -139,7 +139,7 @@ function lights() {
   }
   const spin = S.doc.scene.spin || 0;
   RIGHT.forEach(([what, v], r) => {
-    const on = what === "spin" ? Math.abs(spin) === v : what === "reverse" ? spin < 0 : A.morphX() === v && !!S.doc.scene.snapshots?.B;
+    const on = what === "spin" ? Math.abs(Math.abs(spin) - v) < 1e-6 : what === "reverse" ? spin < 0 : A.morphX() === v && !!S.doc.scene.snapshots?.B;
     led(m.right + r, m.btn(on ? 1 : 0));
   });
   BELOW.forEach((what, b) => {

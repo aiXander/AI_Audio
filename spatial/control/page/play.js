@@ -351,13 +351,17 @@ function matrix() {
 }
 
 // ---- spin and morph (under the map) ----
+const fmtSpin = (x) => `${x.toFixed(1)}×`;
 function roomFoot() {
   const spin = S.doc.scene.spin || 0;
   const hasPlaced = placedSet().size > 0;
-  const spinSeg = h("div.ui-seg.spin", { title: "turn the sources around you: turns per 32 bars, beat-locked (R toggles)" + (hasPlaced ? "" : ". Sources not yet in the room are placed on the speaker they play from first.") },
-    ...A.SPINS.map(([b, label]) => h("button" + (Math.abs(spin) === b ? ".on" : ""), { onclick: () => A.setSpin(b) }, label)));
+  const tip = "turn the sources around you, in turns per 32 bars at the track's tempo (R toggles)" + (hasPlaced ? "" : ". Sources not yet in the room are placed on the speaker they play from first.");
+  const still = h("button.ui-btn.small" + (spin ? "" : ".on"), { title: "stop turning (the room stays where it is)", onclick: () => A.setSpin(0) }, "still");
+  live.spinv = h("span.spinv", {}, spin ? fmtSpin(A.spinSpeed()) : "—");
+  live.spin = h("input.spinr", { type: "range", min: A.SPIN_MIN, max: A.SPIN_MAX, step: 0.1, value: A.spinSpeed() || 1, title: tip, "aria-label": "spin speed, turns per 32 bars",
+    oninput: (e) => { live.spinv.textContent = fmtSpin(+e.target.value); A.setSpinSpeed(+e.target.value, true); } });
   const dir = h("button.ui-btn.small", { title: "direction", disabled: !spin, onclick: A.reverseSpin, "aria-label": "reverse the spin" }, spin < 0 ? "↺" : "↻");
-  return h("div.roomfoot", {}, h("span.flabel", {}, "Spin"), spinSeg, dir, h("span.grow"), morphBlock());
+  return h("div.roomfoot", {}, h("span.flabel", {}, "Spin"), still, live.spin, live.spinv, dir, h("span.grow"), morphBlock());
 }
 
 // The morph: two saved mixes, A and B, and a crossfader that glides the whole room between them
@@ -400,7 +404,7 @@ function structureKey() {
   const outs = enabledOutputs();
   return JSON.stringify([sceneName, outs.map(([n, o]) => [n, o.kind, o.calibration?.at]), t.sources.map((s) => [s.status, s.groups]), t.duration_s, !!t.click_bpm,
     sc.routes, (t.routes || []).map((r) => [r.from, r.to, r.panned ? r.gain_db > -12 : r.gain_db]), Object.keys(sc.objects || {}), sc.sources,
-    !!sc.snapshots?.A, !!sc.snapshots?.B, sc.spin, A.grid().from, Math.round(A.grid().bpm * 10),
+    !!sc.snapshots?.A, !!sc.snapshots?.B, !sc.spin, sc.spin < 0, A.grid().from, Math.round(A.grid().bpm * 10),
     outs.map(([n]) => { const o = otele(n); return [o?.status, o?.stale, o?.kind, o?.underruns, o?.slips]; }),
     outs.map(([n]) => { const s = strip(n); return [s.mute, s.solo, Object.values(A.fxOf(n)).map((f) => f.on)]; })]);
 }
@@ -504,6 +508,7 @@ function values() {
   }
   if (live.master && document.activeElement !== live.master) { live.master.value = S.doc.scene.master_db; live.mv.textContent = fmtDb(S.doc.scene.master_db); }
   if (live.xfader && document.activeElement !== live.xfader) live.xfader.value = A.morphX();
+  if (live.spin && document.activeElement !== live.spin && A.spinSpeed()) { live.spin.value = A.spinSpeed(); live.spinv.textContent = fmtSpin(A.spinSpeed()); }
   if (live.xfader) { const x = A.morphX(); live.mslots?.forEach((el, i) => el.classList.toggle("at", Math.abs(x - i) < 0.005)); }
 }
 

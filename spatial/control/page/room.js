@@ -8,7 +8,7 @@
 // only: the sound is always panned by the engine.
 import { menu } from "/sa3/ui/menu.js";
 import { S, h, patch, cmd, outputs, otele, groups } from "./store.js";
-import { heardNow, beatAt, rotate, place, unplace, setSpread, toggleMute, toggleSolo } from "./actions.js";
+import { spinTurns, rotate, place, unplace, setSpread, toggleMute, toggleSolo } from "./actions.js";
 
 const COLORS = ["#a99cff", "#5ed1b5", "#ffb86b", "#7fc8ff", "#ff8fa3", "#e2d36b", "#7ee2a0", "#d29cff"];
 /** A group's colour: stable by its order in the source. */
@@ -21,7 +21,6 @@ function shares(p, spk, blur) {
   const n = Math.hypot(...g) || 1;
   return g.map((x) => x / n);
 }
-const spinTurns = () => { const s = S.doc?.scene?.spin || 0; return s && S.tele ? beatAt(heardNow()) / s : 0; };
 
 export function room() {
   const canvas = h("canvas", { tabIndex: 0, "aria-label": "room map: drag sources and speakers" });

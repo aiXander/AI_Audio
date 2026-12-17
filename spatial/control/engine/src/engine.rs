@@ -16,7 +16,7 @@ use crate::session::{Fx, Session, SourceSpec, Transport, alignment};
 use crate::source::{self, Buffer, GroupInfo};
 use crate::stream::{
     Anchor, BLOCK, BeatClock, DeviceStream, FxPlan, GatePlan, LIVE_BLOCK, Pan, RoutePlan, SlotPlan,
-    StreamPlan, SweepPlan, TremoloPlan,
+    SpinPhase, StreamPlan, SweepPlan, TremoloPlan,
 };
 use indexmap::IndexMap;
 use serde::Serialize;
@@ -189,6 +189,10 @@ pub struct Telemetry {
     pub routes: Vec<Feed>,
     /// The beat grid the effects and the spin follow (`None` = 120 bpm from 0).
     pub grid: Option<Grid>,
+    /// How far the spin has turned the room at `pos_heard_s` (turns), and how
+    /// fast it turns on from there while playing (turns per second).
+    pub spin_turns: f64,
+    pub spin_rate: f64,
     /// Microphone peak, dBFS, while it is open.
     pub mic: Option<f64>,
     /// Sync click tempo while it plays.
@@ -199,6 +203,15 @@ pub struct Telemetry {
 
 pub struct Engine {
     tx: Sender<Msg>,
+}
+
+/// The scene position heard at host time `now` (frames, not wrapped by a loop).
+fn heard_frames(a: &Anchor, sr: f64, now: i64) -> f64 {
+    if a.playing {
+        (a.pos0 as f64 + (now - a.host0_ns) as f64 * sr * 1e-9).max(a.pos0 as f64)
+    } else {
+        a.pos0 as f64
+    }
 }
 
 impl Engine {
@@ -328,6 +341,9 @@ struct State {
     load_rx: Receiver<(String, Result<Buffer, String>)>,
     anchor: Anchor,
     transport: Option<Transport>,
+    /// The spin's phase, and the anchor it was last re-based on.
+    spin: SpinPhase,
+    spin_anchor: Anchor,
     panic: bool,
     identify: HashMap<String, u64>,
     tele_tx: Sender<Telemetry>,
@@ -370,6 +386,8 @@ impl State {
             load_tx,
             load_rx,
             anchor: Anchor::default(),
+            spin: SpinPhase::default(),
+            spin_anchor: Anchor::default(),
             transport: None,
             panic: false,
             identify: HashMap::new(),
@@ -976,13 +994,31 @@ impl State {
             bpm: g.bpm,
             beat0_s: g.beat0_s,
         });
+        // Re-base the spin where it is heard now, so a new speed, tempo or play
+        // point turns on from the current angle instead of jumping.
+        let rate = if scene.spin != 0.0 {
+            clock.bpm / 60.0 / scene.spin / sr
+        } else {
+            0.0
+        };
+        if rate != self.spin.rate || self.anchor != self.spin_anchor {
+            let now = now_ns();
+            let turns = self.spin.at(heard_frames(&self.spin_anchor, sr, now));
+            self.spin = SpinPhase {
+                p0: heard_frames(&self.anchor, sr, now),
+                turns0: turns.rem_euclid(1.0),
+                rate,
+            };
+            self.spin_anchor = self.anchor;
+        }
+        let spin = self.spin;
         let click = self.click.as_ref();
         for (dev, ds) in self.streams.iter_mut() {
             let mut plan = StreamPlan::silent(sr);
             plan.anchor = click.map_or(self.anchor, |c| c.anchor);
             plan.panic = self.panic;
             plan.clock = clock;
-            plan.spin = scene.spin;
+            plan.spin = spin;
             plan.speakers = speakers.clone();
             plan.sources = match click {
                 Some(c) => vec![c.buf.clone()],
@@ -1195,11 +1231,9 @@ impl State {
     fn telemetry(&self) -> Telemetry {
         let sr = self.sr();
         let a = &self.anchor;
-        let mut pos = if a.playing {
-            (a.pos0 as f64 + (now_ns() - a.host0_ns) as f64 * sr * 1e-9).max(a.pos0 as f64)
-        } else {
-            a.pos0 as f64
-        };
+        let mut pos = heard_frames(a, sr, now_ns());
+        let spin_turns = self.spin.at(pos).rem_euclid(1.0);
+        let spin_rate = if a.playing { self.spin.rate * sr } else { 0.0 };
         if let Some(l) = a.loop_frames.filter(|&l| l > 0) {
             pos %= l as f64;
         }
@@ -1300,6 +1334,8 @@ impl State {
             sources,
             routes: self.routing().2,
             grid: self.grid(),
+            spin_turns,
+            spin_rate,
             mic: self
                 .measure
                 .as_ref()

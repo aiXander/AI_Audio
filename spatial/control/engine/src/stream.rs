@@ -100,6 +100,24 @@ impl BeatClock {
     }
 }
 
+/// How far the spin has turned the room, as a line in the scene position:
+/// `turns0` at frame `p0`, `rate` turns per frame. The engine re-bases it on
+/// every speed, tempo or transport change so the angle never jumps; the rate
+/// follows the tempo, the angle carries on from wherever it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SpinPhase {
+    pub p0: f64,
+    pub turns0: f64,
+    pub rate: f64,
+}
+
+impl SpinPhase {
+    #[inline]
+    pub fn at(&self, p: f64) -> f64 {
+        self.turns0 + (p - self.p0) * self.rate
+    }
+}
+
 /// A placed group: panned over the plan's `speakers` by distance.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pan {
@@ -205,8 +223,8 @@ pub struct StreamPlan {
     pub sources: Vec<Arc<Buffer>>,
     pub slots: Vec<SlotPlan>,
     pub clock: BeatClock,
-    /// Beats per turn of every placed group around the listener; 0 = still.
-    pub spin: f64,
+    /// The turn of every placed group around the listener.
+    pub spin: SpinPhase,
     /// Positions of every output that placed groups pan over (all devices).
     pub speakers: Vec<[f32; 2]>,
 }
@@ -220,7 +238,7 @@ impl StreamPlan {
             sources: vec![],
             slots: vec![SlotPlan::default(); MAX_OUTPUTS_PER_DEVICE],
             clock: BeatClock::default(),
-            spin: 0.0,
+            spin: SpinPhase::default(),
             speakers: vec![],
         }
     }
@@ -460,10 +478,8 @@ impl Callback {
         let sr = plan.sr;
         // The beat of this block's first frame (the source frame rendered).
         let beat0 = plan.anchor.map(self.rh).map(|p| plan.clock.beat_at(p, sr));
-        let turns = match (beat0, plan.spin) {
-            (Some(b), s) if s != 0.0 => b / s,
-            _ => 0.0,
-        };
+        // The spin at this block's first frame (scene position: no jump at a loop).
+        let turns = plan.spin.at(self.rh as f64);
         let mut to = [0f32; MAX_ROUTES];
         for (k, r) in sp.routes.iter().enumerate().take(MAX_ROUTES) {
             to[k] = r.gain

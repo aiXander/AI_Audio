@@ -106,27 +106,33 @@ export function fxLight(name, kind, beat) {
 }
 
 // ---- the room ----
-/** Spin speeds as [beats per turn, label]: ½ to 4 turns per 32 bars (128 beats, about a
- *  minute at 128 bpm). Slow on purpose: a source drifting round the room, not a whirl. */
-export const SPINS = [[0, "still"], [256, "½"], [128, "1"], [64, "2"], [32, "4"]];
+/** The spin speed is set in turns per 32 bars (128 beats, about a minute at 128 bpm), 1 to 10:
+ *  a source drifting round the room up to a slow whirl. The document stores beats per turn. */
+export const SPIN_BEATS = 128, SPIN_MIN = 1, SPIN_MAX = 10;
+/** Presets for the APC's right column, as [beats per turn, label]. */
+export const SPINS = [[0, "still"], [128, "1"], [64, "2"], [25.6, "5"], [12.8, "10"]];
+/** Turns per 32 bars of the current spin (0 = still). */
+export const spinSpeed = () => { const s = S.doc?.scene?.spin || 0; return s ? SPIN_BEATS / Math.abs(s) : 0; };
 /** Turn a room position by `turns` (clockwise, seen from above). */
 export const rotate = (p, turns) => { const a = 2 * Math.PI * turns, s = Math.sin(a), c = Math.cos(a); return [p[0] * c + p[1] * s, -p[0] * s + p[1] * c]; };
-/** Where the spin has turned the room by now, for a spin of `spin` beats per turn. */
-const turnsAt = (spin) => (spin && S.tele ? beatNow() / spin : 0);
-/** Set the spin (beats per turn, sign = direction, 0 = still). The engine turns each placed source
- *  by beat / spin, so a new speed would jump every source to another angle: the stored positions
- *  are re-based so each source carries on from where it is heard now. With nothing placed, it
- *  first places every routed source where it already plays: on its speaker (between its speakers
- *  if it feeds several), so the sound doesn't change until the room starts turning; a source
- *  that feeds no speaker stays silent and unplaced. */
-function spinTo(spin) {
+/** How far the spin has turned the room now: the engine's angle (it keeps turning on from where
+ *  it is on every speed, tempo or transport change), advanced since the last telemetry frame. */
+export function spinTurns() {
+  const t = S.tele;
+  if (!t) return 0;
+  return (t.spin_turns || 0) + (t.playing ? (performance.now() - S.teleAt) / 1000 * (t.spin_rate || 0) : 0);
+}
+/** Set the spin (beats per turn, sign = direction, 0 = still). The engine carries the angle on, so
+ *  nothing jumps. With nothing placed, it first places every routed source where it already plays:
+ *  on its speaker (between its speakers if it feeds several), so the sound doesn't change until the
+ *  room starts turning; a source that feeds no speaker stays silent and unplaced. */
+function spinTo(spin, soon) {
   const was = S.doc.scene.spin || 0;
   if (spin === was) return;
   const p = { scene: { spin } };
-  const back = turnsAt(was) - turnsAt(spin);
   const objects = {};
-  for (const [label, ob] of Object.entries(S.doc.scene.objects || {})) objects[label] = { pos: rotate(ob.pos, back).map(r2) };
-  if (spin && !Object.keys(objects).length) {
+  if (spin && !Object.keys(S.doc.scene.objects || {}).length) {
+    const back = -spinTurns(); // stored positions are unspun
     const at = (n) => S.doc.rig.outputs[n]?.pos || S.tele?.outputs?.[n]?.pos;
     for (const g of groups()) {
       const ps = routes().filter((r) => r.from === g.label).map((r) => at(r.to)).filter(Boolean);
@@ -135,9 +141,11 @@ function spinTo(spin) {
     if (Object.keys(objects).length) p.scene.routes = (S.doc.scene.routes || []).filter((r) => !objects[r.from]);
   }
   if (Object.keys(objects).length) p.scene.objects = objects;
-  patch(p);
+  (soon ? patchSoon : patch)(p);
 }
-export const setSpin = (beats) => spinTo(beats ? (Math.sign(S.doc.scene.spin || 1) || 1) * beats : 0);
+export const setSpin = (beats, soon) => spinTo(beats ? (Math.sign(S.doc.scene.spin || 1) || 1) * beats : 0, soon);
+/** Spin at `x` turns per 32 bars (the slider), keeping the direction. */
+export const setSpinSpeed = (x, soon) => setSpin(SPIN_BEATS / Math.min(SPIN_MAX, Math.max(SPIN_MIN, x)), soon);
 export const reverseSpin = () => spinTo(-(S.doc.scene.spin || 0));
 let lastSpin = 128;
 export function toggleSpin() {
