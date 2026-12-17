@@ -2,7 +2,7 @@
 // with tap, loop, master), the source tray, the room map (room.js: place a source and it pans by
 // distance; spin turns the placed sources on the beat), and one performance strip per speaker:
 // three beat-synced FX pads (Trem, Gate, Sweep), the band-pass filter, Space (reverb), fader with
-// meter, mute, solo. A/B morph crossfades every level, filter, reverb and placed position.
+// meter, mute, solo. The morph crossfades two saved mixes (levels, filters, reverb, positions).
 //
 // The structure is rebuilt only when it changes (speakers, sources, routing, status); values are
 // updated in place (a knob being dragged is never rebuilt under the pointer), and meters, playhead
@@ -357,24 +357,42 @@ function roomFoot() {
   const spinSeg = h("div.ui-seg.spin", { title: "turn the sources around you: turns per 32 bars, beat-locked (R toggles)" + (hasPlaced ? "" : ". Sources not yet in the room are placed on the speaker they play from first.") },
     ...A.SPINS.map(([b, label]) => h("button" + (Math.abs(spin) === b ? ".on" : ""), { onclick: () => A.setSpin(b) }, label)));
   const dir = h("button.ui-btn.small", { title: "direction", disabled: !spin, onclick: A.reverseSpin, "aria-label": "reverse the spin" }, spin < 0 ? "↺" : "↻");
-  const sn = S.doc.scene.snapshots || {};
-  let morph;
-  if (sn.A && sn.B) {
-    const fader = h("input.xfader", { type: "range", min: 0, max: 1, step: 0.01, value: A.morphX(), "aria-label": "morph from A to B", title: "crossfade every level, filter, reverb and placed position from A to B (← →)",
-      oninput: (e) => A.morph(+e.target.value) });
-    live.xfader = fader;
-    morph = h("div.morph", {}, h("button.ab", { title: "jump to A (right-click: store the current mix as A)", onclick: () => { A.morph(0); fader.value = 0; }, oncontextmenu: (e) => { e.preventDefault(); A.storeSnapshot("A"); } }, "A"), fader,
-      h("button.ab", { title: "jump to B (right-click: store the current mix as B)", onclick: () => { A.morph(1); fader.value = 1; }, oncontextmenu: (e) => { e.preventDefault(); A.storeSnapshot("B"); } }, "B"),
-      h("button.ui-btn.small.ghost", { title: "store, clear", "aria-label": "morph settings", onclick: (e) => menu(e.clientX, e.clientY, [{ head: "Morph" },
-        { label: "Store the current mix as A", fn: () => A.storeSnapshot("A") }, { label: "Store the current mix as B", fn: () => A.storeSnapshot("B") },
-        "-", { label: "Clear A and B", fn: () => patch({ scene: { snapshots: null } }) }]) }, "⋯"));
-  } else {
-    morph = h("div.morph.unset", {}, h("span.hint", {}, sn.A ? "A stored. Change the mix, then" : "Morph between two mixes:"),
-      sn.A ? null : h("button.ui-btn.small", { onclick: () => A.storeSnapshot("A"), title: "remember levels, filters, reverb and placed positions as A" }, "Store A"),
-      h("button.ui-btn.small" + (sn.A ? ".primary" : ""), { disabled: !sn.A, onclick: () => A.storeSnapshot("B") }, "Store B"));
-  }
-  return h("div.roomfoot", {}, h("span.flabel", {}, "Spin"), spinSeg, dir, h("span.grow"), morph);
+  return h("div.roomfoot", {}, h("span.flabel", {}, "Spin"), spinSeg, dir, h("span.grow"), morphBlock());
 }
+
+// The morph: two saved mixes, A and B, and a crossfader that glides the whole room between them
+// (every speaker's level, filter and reverb, the master, and where each placed source sits).
+// The block always shows the same shape: slot A, the fader, slot B; until both are saved the
+// fader is disabled and its caption says the next step.
+const MORPHS = "levels, filters, reverb and source positions";
+function morphBlock() {
+  const sn = S.doc.scene.snapshots || {};
+  const both = !!(sn.A && sn.B);
+  const slot = (k) => {
+    const has = !!sn[k];
+    const b = h("button.mslot" + (has ? ".full" : ""), {
+      title: has ? (both ? `Mix ${k}: click to jump there (the fader snaps to ${k}). ▾ to re-save or clear.` : `Mix ${k} is saved. ▾ to re-save or clear.`) : `Save the mix as it sounds now as ${k}: ${MORPHS}.`,
+      onclick: () => (has ? (both ? A.morph(k === "A" ? 0 : 1) : null) : A.storeSnapshot(k)),
+    }, has ? k : `Save ${k}`);
+    if (!has) return b;
+    const more = h("button.mslot-more", { "aria-label": `mix ${k} options`, title: `re-save or clear ${k}`, onclick: (e) => menu(e.clientX, e.clientY, [{ head: `Mix ${k}` },
+      both ? { label: `Jump to ${k}`, fn: () => A.morph(k === "A" ? 0 : 1) } : null,
+      { label: `Re-save the current mix as ${k}`, fn: () => A.storeSnapshot(k) },
+      "-", { label: `Clear ${k}`, fn: () => patch({ scene: { snapshots: { [k]: null } } }) },
+      { label: "Clear A and B", fn: () => patch({ scene: { snapshots: null } }) }].filter(Boolean)) }, "▾");
+    return h("span.mslotw", {}, b, more);
+  };
+  const fader = h("input.xfader", { type: "range", min: 0, max: 1, step: 0.01, value: both ? A.morphX() : 0.5, disabled: !both,
+    "aria-label": "crossfade from mix A to mix B", title: both ? `Glide ${MORPHS} from A to B (← →, APC fader 9). Moving it overwrites hand changes to those.` : "",
+    oninput: (e) => A.morph(+e.target.value) });
+  const cap = h("span.mcap", {}, both ? "levels · filters · reverb · positions"
+    : sn.A ? "now change the mix, then save B" : sn.B ? "now change the mix, then save A" : "save a mix, change it, save another, fade");
+  live.xfader = both ? fader : null;
+  live.mslots = [slot("A"), slot("B")];
+  return h("div.morph", { title: `Morph: crossfade between two saved mixes (${MORPHS}).` },
+    h("span.flabel", {}, "Morph"), live.mslots[0], h("span.mfade", {}, fader, cap), live.mslots[1]);
+}
+
 
 // ---- the view ----
 function structureKey() {
@@ -473,6 +491,7 @@ function values() {
   }
   if (live.master && document.activeElement !== live.master) { live.master.value = S.doc.scene.master_db; live.mv.textContent = fmtDb(S.doc.scene.master_db); }
   if (live.xfader && document.activeElement !== live.xfader) live.xfader.value = A.morphX();
+  if (live.xfader) { const x = A.morphX(); live.mslots?.forEach((el, i) => el.classList.toggle("at", Math.abs(x - i) < 0.005)); }
 }
 
 const meters = {};
