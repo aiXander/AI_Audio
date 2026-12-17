@@ -1,6 +1,37 @@
 // Controls the kit doesn't have: a rotary knob. Drag up/down (⇧ = fine), wheel, arrow keys;
 // double-click resets. A bipolar knob draws its arc from the middle (the DJ filter).
+// Every drag commits on release and Esc undoes it; the wheel only turns a control you clicked
+// first, so scrolling the page past one never changes it.
 import { h } from "./store.js";
+
+/**
+ * One pointer drag on `el`: move(ev) per pointermove until the release, then end(). Ends on any
+ * lost release too (up outside the window, capture taken away, a move with no button held), so a
+ * drag can never stick to the hover. Esc during the drag calls cancel() (restore) and ends it.
+ */
+function drag(el, e, { move, cancel }) {
+  e.preventDefault(); el.focus();
+  el.setPointerCapture(e.pointerId);
+  el.classList.add("drag");
+  const mv = (ev) => (ev.buttons & 1 ? move(ev) : done());
+  const key = (ev) => { if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); cancel(); done(); } };
+  const done = () => {
+    el.classList.remove("drag");
+    el.removeEventListener("pointermove", mv);
+    for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) el.removeEventListener(t, done);
+    window.removeEventListener("keydown", key, true);
+    if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
+  };
+  el.addEventListener("pointermove", mv);
+  for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) el.addEventListener(t, done);
+  window.addEventListener("keydown", key, true);
+}
+
+/** Wheel on `el` → fn(e), but only while el has focus (clicked); otherwise the page scrolls. */
+const wheel = (el, fn) => el.addEventListener("wheel", (e) => {
+  if (document.activeElement !== el) return;
+  e.preventDefault(); fn(e);
+}, { passive: false });
 
 const A0 = -135, A1 = 135; // degrees, 0 = up
 const arc = (r, a, b) => {
@@ -42,16 +73,15 @@ export function knob({ label, value, min = 0, max = 1, reset = min, bipolar = fa
   const setV = (x, fire = true) => { v = Math.max(min, Math.min(max, x)); draw(); if (fire) onInput(v); };
   el.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
-    e.preventDefault(); el.focus();
-    el.setPointerCapture(e.pointerId);
-    el.classList.add("drag");
+    const v0 = v;
     let y = e.clientY;
-    const mv = (ev) => { const dy = y - ev.clientY; y = ev.clientY; setV(v + (dy / (ev.shiftKey ? 800 : 160)) * (max - min)); };
-    const up = () => { el.classList.remove("drag"); el.removeEventListener("pointermove", mv); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up); };
-    el.addEventListener("pointermove", mv); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
+    drag(el, e, {
+      move: (ev) => { const dy = y - ev.clientY; y = ev.clientY; setV(v + (dy / (ev.shiftKey ? 800 : 160)) * (max - min)); },
+      cancel: () => setV(v0),
+    });
   });
   el.addEventListener("dblclick", () => setV(reset));
-  el.addEventListener("wheel", (e) => { e.preventDefault(); setV(v - (e.deltaY / 1500) * (max - min)); }, { passive: false });
+  wheel(el, (e) => setV(v - (e.deltaY / 1500) * (max - min)));
   el.addEventListener("keydown", (e) => {
     const step = (e.shiftKey ? 0.01 : 0.05) * (max - min);
     if (e.key === "ArrowUp" || e.key === "ArrowRight") setV(v + step);
@@ -65,9 +95,10 @@ export function knob({ label, value, min = 0, max = 1, reset = min, bipolar = fa
 }
 
 // A band-pass editor: the strip's high-pass and low-pass drawn as one response curve on a log
-// axis (20 Hz – 20 kHz). Press anywhere to grab the nearest edge (that cutoff); with both edges on,
-// drag inside the band to slide it (sideways) or narrow / widen it (up / down); wheel narrows /
-// widens; ⇧ = fine; double-click = flat.
+// axis (20 Hz – 20 kHz). Press on an edge to drag it; press away from the edges to move the nearest
+// one there; with both edges on, drag inside the band to slide it (sideways) or narrow / widen it
+// (up / down; the first few pixels pick one axis and the drag keeps it); wheel (once clicked)
+// narrows / widens; ⇧ = fine; double-click = flat; release keeps, Esc undoes the drag.
 // An edge pulled to the end of the axis is off (null), so a lone edge is a plain HP or LP.
 const F0 = 20, F1 = 20000, SPAN = Math.log(F1 / F0);
 const uOf = (f) => Math.log(f / F0) / SPAN, fOf = (u) => F0 * Math.exp(u * SPAN);
@@ -83,7 +114,9 @@ export function band({ hp, lp, onInput, title = "" }) {
   const grid = mk("path", "b-grid"), fill = mk("path", "b-fill"), line = mk("path", "b-line");
   const edges = [mk("line", "b-edge"), mk("line", "b-edge")], grips = [mk("circle", "b-grip"), mk("circle", "b-grip")];
   const out = h("span.b-out", {}, "");
-  const el = h("div.band", { tabIndex: 0, role: "group", title, "aria-label": "band-pass filter" }, h("div.b-head", {}, h("span.b-label", {}, "Filter"), out), svg);
+  // the help sits on the label, not the graph: a native tooltip over the graph hides the curve
+  const el = h("div.band", { tabIndex: 0, role: "group", "aria-label": "band-pass filter", "aria-description": title },
+    h("div.b-head", {}, h("span.b-label", { title }, "Filter ⓘ"), out), svg);
   let u = [hp ? uOf(hp) : 0, lp ? uOf(lp) : 1], W = 200, H = 60;
   const off = (i) => (i ? u[1] >= 0.995 : u[0] <= 0.005);
   const value = () => [off(0) ? null : Math.round(fOf(u[0])), off(1) ? null : Math.round(fOf(u[1]))];
@@ -143,28 +176,35 @@ export function band({ hp, lp, onInput, title = "" }) {
   ro.observe(svg);
   el.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
-    e.preventDefault(); el.focus();
     const r = svg.getBoundingClientRect();
+    if (!r.width) return;
     const x = (e.clientX - r.left) / r.width;
     const dist = u.map((v) => Math.abs(v - x) * r.width);
+    const near = Math.min(...dist) < 12;
     // inside a band with both edges on (away from them) a press takes the band; else the nearest edge
-    const what = !off(0) && !off(1) && x > u[0] && x < u[1] && Math.min(...dist) >= 12 ? "band" : dist[0] <= dist[1] ? 0 : 1;
-    el.setPointerCapture(e.pointerId);
-    el.classList.add("drag");
-    let px = e.clientX, py = e.clientY;
-    if (what !== "band") { u[what] = x; emit(); }
-    const mv = (ev) => {
-      const k = ev.shiftKey ? 0.25 : 1;
-      const dx = ((ev.clientX - px) / r.width) * k, dy = ((ev.clientY - py) / 120) * k;
-      px = ev.clientX; py = ev.clientY;
-      if (what === "band") { slide(dx); widen(dy); } else u[what] += dx;
-      emit();
-    };
-    const up = () => { el.classList.remove("drag"); el.removeEventListener("pointermove", mv); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up); };
-    el.addEventListener("pointermove", mv); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
+    const what = !off(0) && !off(1) && x > u[0] && x < u[1] && !near ? "band" : dist[0] <= dist[1] ? 0 : 1;
+    const u0 = [...u];
+    // a press on the edge itself grabs it where it is; a press away from the edges moves it there
+    if (what !== "band" && !near) { u[what] = x; emit(); }
+    let px = e.clientX, py = e.clientY, axis = null;
+    drag(el, e, {
+      move: (ev) => {
+        if (what === "band" && !axis) {
+          const ax = Math.abs(ev.clientX - px), ay = Math.abs(ev.clientY - py);
+          if (Math.max(ax, ay) < 4) return; // not yet decided: slide or narrow
+          axis = ax >= ay ? "x" : "y";
+        }
+        const k = ev.shiftKey ? 0.25 : 1;
+        const dx = ((ev.clientX - px) / r.width) * k, dy = ((ev.clientY - py) / 120) * k;
+        px = ev.clientX; py = ev.clientY;
+        if (what !== "band") u[what] += dx; else if (axis === "x") slide(dx); else widen(dy);
+        emit();
+      },
+      cancel: () => { u = u0; emit(); },
+    });
   });
   el.addEventListener("dblclick", () => { u = [0, 1]; emit(); });
-  el.addEventListener("wheel", (e) => { e.preventDefault(); widen((e.deltaY / 1200) * (e.shiftKey ? 0.25 : 1)); emit(); }, { passive: false });
+  wheel(el, (e) => { widen((e.deltaY / 1200) * (e.shiftKey ? 0.25 : 1)); emit(); });
   el.addEventListener("keydown", (e) => {
     const s = e.shiftKey ? 0.01 : 0.04;
     if (e.key === "ArrowLeft") slide(-s); else if (e.key === "ArrowRight") slide(s);
